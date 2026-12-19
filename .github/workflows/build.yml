@@ -158,6 +158,9 @@ jobs:
             none) ./scripts/config --file out/.config -d LTO_CLANG_THIN -d LTO_CLANG_FULL -e LTO_NONE ;;
             thin) ./scripts/config --file out/.config -e LTO_CLANG_THIN -d LTO_CLANG_FULL -d LTO_NONE ;;
           esac
+          # Stock release has no -g<sha> suffix; CONFIG_LOCALVERSION_AUTO appends
+          # one from the kernel git checkout and changes the vermagic.
+          ./scripts/config --file out/.config -d LOCALVERSION_AUTO
           # Baseband-guard's Makefile aborts unless its LSM id ("baseband_guard")
           # is registered in the CONFIG_LSM stacking list. Its setup.sh doesn't do
           # this, so append it here (after olddefconfig fills in the base list).

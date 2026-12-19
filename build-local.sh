@@ -99,6 +99,9 @@ case "$LTO" in
   none) ./scripts/config --file out/.config -d LTO_CLANG_THIN -d LTO_CLANG_FULL -e LTO_NONE ;;
   thin) ./scripts/config --file out/.config -e LTO_CLANG_THIN -d LTO_CLANG_FULL -d LTO_NONE ;;
 esac
+# Stock release has no -g<sha> suffix; CONFIG_LOCALVERSION_AUTO appends one
+# from the kernel git checkout and changes the vermagic.
+./scripts/config --file out/.config -d LOCALVERSION_AUTO
 # Bisect toggles (config-only; works on the cached tree). Default on.
 #   BBG=0   -> drop baseband_guard LSM         (prime bootloop suspect)
 #   SUSFS=0 -> drop SUSFS hooks
