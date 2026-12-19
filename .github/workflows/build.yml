@@ -89,9 +89,13 @@ jobs:
           cp ../susfs4ksu/kernel_patches/fs/* fs/
           cp ../susfs4ksu/kernel_patches/include/linux/* include/linux/
           PATCH=../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch
-          patch -p1 --forward < "$PATCH"
-          # Fail loudly on rejects: a half-applied SUSFS patch builds a kernel
-          # that reports SUSFS but hooks nothing.
+          patch -p1 --forward < "$PATCH" || true
+          # sm7635/c/mr dropped <trace/hooks/blk.h> from fs/namespace.c, which
+          # breaks SUSFS hunk #1 context. Apply its two insertions manually;
+          # the script also removes fs/namespace.c.rej when present.
+          python3 "$GITHUB_WORKSPACE/scripts/fix_susfs_namespace.py"
+          # Fail loudly on any remaining rejects: a half-applied SUSFS patch
+          # builds a kernel that reports SUSFS but hooks nothing.
           if find . -name '*.rej' | grep -q .; then
             echo "::error::SUSFS patch rejects:"
             find . -name '*.rej' | head -20
