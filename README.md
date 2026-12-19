@@ -44,7 +44,7 @@ The pipeline ([`.github/workflows/build.yml`](.github/workflows/build.yml)):
    execmem deny override to `selinux_hide` (`scripts/patch_ksu_execmem_deny.py`, PR #1795 approach).
 3. Applies SUSFS: copies kernel-side files, applies `50_add_susfs_in_gki-android14-6.1.patch`
    (with `scripts/fix_susfs_namespace.py` for the `trace/hooks/blk.h` hunk), applies the
-   KernelSU-side `10_enable_susfs_for_ksu.patch`, drops the GKI protected-exports lists,
+   KernelSU-side enable patch (tiann root only), drops the GKI protected-exports lists,
    and fails loudly on any `.rej`.
 4. Integrates Baseband-guard.
 5. Merges `gki_defconfig` + [`configs/nothing_asteroids_addons.config`](configs/nothing_asteroids_addons.config)
@@ -73,7 +73,7 @@ the fork fixes exactly that.
 1. Install `KernelFlasher_x.y.z.apk` from the fork above.
 2. Flash the AnyKernel3 zip **to the active slot** with it.
 3. Install the **KernelSU-Next Manager** app matching the KSU-Next build used by the
-   kernel (check `KSU_VERSION` in the build log), open it to confirm root.
+   kernel (the manager shows the root version after install), open it to confirm root.
 4. Configure SUSFS via a module as needed.
 
 > Only for the 3a Pro (`asteroids`). Device-check is **on**: `anykernel.sh` requires
@@ -84,7 +84,7 @@ the fork fixes exactly that.
 - **On-device validation** — a green CI run only proves the tree builds. Boot, root and
   SUSFS behaviour are not tested on hardware by CI; back up `boot` and verify with
   `fastboot boot` before flashing.
-- **SUSFS pin** — `6b7c4562` is a dev-branch sync commit; if SUSFS misbehaves, bisect
+- **SUSFS pin** — `70a5e440` is a dev-branch sync commit; if SUSFS misbehaves, bisect
   against the previous pinned commit in `build.yml`.
 - **Baseband-guard** — confirm `setup.sh` path/name and the real Kconfig symbol (`CONFIG_BBG`).
 - **BBRv3** — only BBRv1 (`CONFIG_TCP_CONG_BBR`) is a Kconfig option in `android14-6.1`.
