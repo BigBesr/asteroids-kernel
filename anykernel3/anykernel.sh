@@ -5,7 +5,7 @@
 
 ## AnyKernel setup
 properties() { '
-kernel.string=Nothing Phone 3a Custom Kernel (asteroids) - KernelSU-Next + SUSFS
+kernel.string=Nothing Phone 3a Custom Kernel (asteroids) - KernelSU + SUSFS
 do.devicecheck=1
 do.modules=0
 do.systemless=0
