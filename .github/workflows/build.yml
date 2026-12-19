@@ -77,11 +77,9 @@ jobs:
           echo "KSU_VERSION=$(cd KernelSU && git describe --tags 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
 
       # -----------------------------------------------------------------------
-      # SUSFS: copy kernel-side files + apply the GKI patch for android14-6.1.
-      # KernelSU-Next has built-in SUSFS support (CONFIG_KSU_SUSFS), so only the
-      # kernel-side susfs patch is applied here - no separate KernelSU patch.
-      # TODO verify: confirm KSU-Next needs no extra susfs patch on this branch;
-      # if root+susfs misbehaves, apply KSU-Next's own susfs patch too.
+      # SUSFS: copy kernel-side files, apply the GKI patch for android14-6.1,
+      # and apply the KernelSU-side enable patch (CONFIG_KSU_SUSFS* + sucompat
+      # replacement) per the susfs4ksu README.
       # -----------------------------------------------------------------------
       - name: Apply SUSFS
         working-directory: kernel
@@ -92,7 +90,7 @@ jobs:
           cp ../susfs4ksu/kernel_patches/include/linux/* include/linux/
           # KernelSU-side SUSFS enablement: adds the CONFIG_KSU_SUSFS* symbols and
           # replaces sucompat (per susfs4ksu README, patch instruction steps 3+7).
-          # Must run after the KernelSU-Next integration step above.
+          # Must run after the KernelSU integration step above.
           cp ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch KernelSU/
           (cd KernelSU && patch -p1 < 10_enable_susfs_for_ksu.patch)
           PATCH=../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch
@@ -161,7 +159,7 @@ jobs:
           make O=out ARCH=arm64 LLVM=1 olddefconfig
           echo "CONFIG_LSM => $(sed -n 's/^CONFIG_LSM=//p' out/.config)"
           grep -E "CONFIG_KSU|CONFIG_KSU_SUSFS|CONFIG_BBG|CONFIG_TCP_CONG_BBR|CONFIG_LTO_CLANG" out/.config || true
-          grep -qx "CONFIG_KSU=y" out/.config || { echo "::error::CONFIG_KSU=y missing - KernelSU-Next integration failed"; exit 1; }
+          grep -qx "CONFIG_KSU=y" out/.config || { echo "::error::CONFIG_KSU=y missing - KernelSU integration failed"; exit 1; }
           grep -qx "CONFIG_KSU_SUSFS=y" out/.config || { echo "::error::CONFIG_KSU_SUSFS=y missing - SUSFS patch/integration failed"; exit 1; }
           grep -qx "CONFIG_BBG=y" out/.config || { echo "::error::CONFIG_BBG=y missing - Baseband-guard integration failed"; exit 1; }
 
@@ -201,7 +199,7 @@ jobs:
           cp anykernel3/anykernel.sh ak3/anykernel.sh
           cp kernel/out/arch/arm64/boot/Image ak3/Image
           rm -rf ak3/.git ak3/.github
-          NAME="Nothing3aPro-asteroids-KSUNext-SUSFS-$(date +%Y%m%d-%H%M)"
+          NAME="Nothing3aPro-asteroids-KernelSU-SUSFS-$(date +%Y%m%d-%H%M)"
           echo "ZIP_NAME=$NAME" >> "$GITHUB_ENV"
           (cd ak3 && zip -r9 "../${NAME}.zip" . -x '*.git*')
           ls -lh "${NAME}.zip"

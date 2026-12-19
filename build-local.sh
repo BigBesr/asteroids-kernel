@@ -10,14 +10,14 @@ LTO="${1:-none}"   # default none: matches stock kernel so stock vendor modules 
 
 # --- same knobs as the workflow ----------------------------------------------
 KERNEL_REPO=https://github.com/NothingOSS/android_kernel_msm-6.1_nothing_sm7635
-KERNEL_BRANCH=sm7635/b/mr
-DEFCONFIG_FRAGMENT=vendor/pitti_GKI.config
+KERNEL_BRANCH=sm7635/c/mr
 CLANG_URL=https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r487747c.tar.gz
 SUSFS_REPO=https://gitlab.com/simonpunk/susfs4ksu
 SUSFS_BRANCH=gki-android14-6.1-dev
+SUSFS_COMMIT=6b7c4562        # keep in sync with build.yml
 BBGUARD_REPO=https://github.com/vc-teahouse/Baseband-guard
 ANYKERNEL_REPO=https://github.com/osm0sis/AnyKernel3
-KSU_BRANCH=next
+KSU_BRANCH=v3.3.2            # tiann KernelSU tag, same as build.yml input default
 
 W="$ROOT/build"                 # all working files live here
 [ "${CLEAN:-0}" = "1" ] && rm -rf "$W"
@@ -45,16 +45,32 @@ K="$W/kernel"
 if [ ! -d "$K" ]; then
   git clone --depth=1 -b "$KERNEL_BRANCH" "$KERNEL_REPO" "$K"
   cd "$K"
-  # KernelSU-Next (skipped when KSU=0 -> plain stock-config baseline)
+  # KernelSU (tiann) - skipped when KSU=0 -> plain stock-config baseline
   if [ "${KSU:-1}" = 1 ]; then
-    curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/${KSU_BRANCH}/kernel/setup.sh" | bash -s "$KSU_BRANCH"
+    curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_BRANCH}/kernel/setup.sh" | bash -s "$KSU_BRANCH"
   fi
   # SUSFS (skipped when SUSFS=0 so CLEAN=1 SUSFS=0 gives a patch-free tree)
   if [ "${SUSFS:-1}" = 1 ]; then
-    git clone --depth=1 -b "$SUSFS_BRANCH" "$SUSFS_REPO" "$W/susfs4ksu"
+    git clone -b "$SUSFS_BRANCH" "$SUSFS_REPO" "$W/susfs4ksu"
+    git -C "$W/susfs4ksu" checkout "$SUSFS_COMMIT"
     cp "$W"/susfs4ksu/kernel_patches/fs/* fs/
     cp "$W"/susfs4ksu/kernel_patches/include/linux/* include/linux/
-    patch -p1 --forward < "$W/susfs4ksu/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch" || echo "WARN: susfs patch rejects"
+    if [ "${KSU:-1}" = 1 ]; then
+      # KernelSU-side SUSFS enablement (adds CONFIG_KSU_SUSFS*, replaces sucompat).
+      cp "$W/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" KernelSU/
+      ( cd KernelSU && patch -p1 < 10_enable_susfs_for_ksu.patch )
+    fi
+    patch -p1 --forward < "$W/susfs4ksu/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch" || true
+    # sm7635/c/mr dropped <trace/hooks/blk.h> from fs/namespace.c -> fix hunk #1.
+    python3 "$ROOT/scripts/fix_susfs_namespace.py"
+    # Protected-exports lists make stock vendor modules (WiFi) refuse to load.
+    rm -f android/abi_gki_protected_exports_aarch64 android/abi_gki_protected_exports_x86_64
+    # A half-applied SUSFS patch builds a kernel that reports SUSFS but hooks nothing.
+    if find . -name '*.rej' | grep -q .; then
+      echo "ERROR: SUSFS patch rejects:"
+      find . -name '*.rej' | head -20
+      exit 1
+    fi
   fi
   # Baseband-guard (skipped when BBG=0)
   if [ "${BBG:-1}" = 1 ]; then
@@ -81,7 +97,7 @@ esac
 # Bisect toggles (config-only; works on the cached tree). Default on.
 #   BBG=0   -> drop baseband_guard LSM         (prime bootloop suspect)
 #   SUSFS=0 -> drop SUSFS hooks
-[ "${KSU:-1}" = 1 ]   || ./scripts/config --file out/.config -d KSU -d KSU_MANUAL_HOOK -d KSU_SUSFS
+[ "${KSU:-1}" = 1 ]   || ./scripts/config --file out/.config -d KSU -d KSU_SUSFS
 [ "${BBG:-1}" = 1 ]   || ./scripts/config --file out/.config -d BBG
 [ "${SUSFS:-1}" = 1 ] || ./scripts/config --file out/.config -d KSU_SUSFS
 make O=out ARCH=arm64 LLVM=1 olddefconfig
@@ -91,9 +107,19 @@ if [ "${BBG:-1}" = 1 ] && [ -n "$CUR_LSM" ] && ! echo "$CUR_LSM" | grep -qw base
 fi
 make O=out ARCH=arm64 LLVM=1 olddefconfig
 echo "toggles: BBG=${BBG:-1} SUSFS=${SUSFS:-1} | $(grep -E '^CONFIG_(BBG|KSU_SUSFS)=' out/.config | tr '\n' ' ')"
+for want in CONFIG_KSU=y CONFIG_KSU_SUSFS=y CONFIG_BBG=y; do
+  grep -qx "$want" out/.config || { echo "ERROR: $want missing"; exit 1; }
+done
 
 # --- build -------------------------------------------------------------------
-make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 CC="ccache clang" CROSS_COMPILE=aarch64-linux-gnu- Image
+# Match the stock uname suffix exactly so stock vendor modules accept this
+# kernel (vermagic). Strip the -dirty tag from our patches too.
+sed -i "s/printf '%s' -dirty/printf '%s' ''/" scripts/setlocalversion
+# In-tree libbpf breaks under modern host GCC (-Werror on a const discard).
+python3 "$ROOT/scripts/fix_libbpf.py"
+make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 WERROR=0 CC="ccache clang" \
+  LOCALVERSION="-android14-11-g4538f521463f-ab16467005" \
+  CROSS_COMPILE=aarch64-linux-gnu- Image
 ls -lh out/arch/arm64/boot/Image
 
 # --- package -----------------------------------------------------------------
@@ -112,6 +138,6 @@ if ! file "$AK/tools/busybox" | grep -q aarch64; then
 fi
 cp "$ROOT/anykernel3/anykernel.sh" "$AK/anykernel.sh"
 cp out/arch/arm64/boot/Image "$AK/Image"
-NAME="Nothing3aPro-asteroids-KSUNext-SUSFS-$(date +%Y%m%d-%H%M)"
+NAME="Nothing3aPro-asteroids-KernelSU-SUSFS-$(date +%Y%m%d-%H%M)"
 ( cd "$AK" && rm -rf .git .github && zip -qr9 "$ROOT/${NAME}.zip" . -x '*.git*' )
 echo "==> $ROOT/${NAME}.zip"
