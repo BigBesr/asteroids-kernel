@@ -29,37 +29,28 @@ static u32 ksu_execmem_deny_mask(u16 tclass)
 
     if (READ_ONCE(cached_mask))
         return tclass == READ_ONCE(cached_tclass) ? READ_ONCE(cached_mask) : 0;
-    if (!backup_sepolicy) {
-        pr_err("selinux_hide: execmem: no backup policy\\n");
+    if (!backup_sepolicy)
         return 0;
-    }
     cls = symtab_search(&backup_sepolicy->policydb.p_classes, "process");
-    if (!cls) {
-        pr_err("selinux_hide: execmem: no process class\\n");
+    if (!cls)
         return 0;
-    }
     perm = symtab_search(&cls->permissions, "execmem");
     if (!perm && cls->comdatum)
         perm = symtab_search(&cls->comdatum->permissions, "execmem");
-    if (!perm) {
-        pr_err("selinux_hide: execmem: no execmem perm\\n");
+    if (!perm)
         return 0;
-    }
     WRITE_ONCE(cached_tclass, cls->value);
     WRITE_ONCE(cached_mask, 1U << (perm->value - 1));
-    pr_err("selinux_hide: execmem tclass=%u mask=0x%x\\n", cls->value, READ_ONCE(cached_mask));
     return tclass == cls->value ? READ_ONCE(cached_mask) : 0;
 }
 """
 
 BLOCK = """    /* ku_execmem_deny: Nothing's stock policy allows system_server execmem;
-     * strip that bit from the answer app UIDs receive. */
-    pr_err("selinux_hide: execmem probe uid=%d tclass=%u scon=%s tcon=%s\\n",
-           current_uid().val, tclass, scon, tcon);
-    if (!strncmp(scon, "u:r:system_server:", 18) && !strncmp(tcon, "u:r:system_server:", 18)) {
+     * strip that bit from the answer app UIDs receive (never for root). */
+    if (current_uid().val >= 10000 && !strncmp(scon, "u:r:system_server:", 18) &&
+        !strncmp(tcon, "u:r:system_server:", 18)) {
         u32 deny_mask = ksu_execmem_deny_mask(tclass);
 
-        pr_err("selinux_hide: execmem mask=0x%x allowed_before=0x%x\\n", deny_mask, avd.allowed);
         if (deny_mask)
             avd.allowed &= ~deny_mask;
     }
