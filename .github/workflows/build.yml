@@ -1,5 +1,9 @@
 name: Build Kernel (Nothing 3a Pro / asteroids)
 
+permissions:
+  contents: write
+  actions: read
+
 # Manual trigger only. Produces a flashable AnyKernel3 zip as an artifact.
 on:
   workflow_dispatch:
