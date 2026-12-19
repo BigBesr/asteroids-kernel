@@ -9,8 +9,7 @@ tree is vendored here, only the build pipeline and device packaging.
 
 ## Features
 
-- **KernelSU** (tiann) `v3.3.2` pinned — kernel-level root; hooks via tracepoints/kprobes, and
-  the SUSFS enable patch replaces its `sucompat` implementation.
+- **KernelSU-Next** (rifsxd) `v3.4.2` pinned — kernel-level root; SUSFS support is built into KernelSU-Next.
 - **SUSFS** (susfs4ksu, branch `gki-android14-6.1-dev`, pinned `6b7c4562`) — hide root from
   Play Integrity / banking / games.
 - **Baseband-guard** (vc-teahouse) — lightweight LSM blocking writes to critical partitions/nodes.
@@ -34,7 +33,7 @@ tree is vendored here, only the build pipeline and device packaging.
 ## Build
 
 Push this repo to GitHub, then run **Actions → “Build Kernel (Nothing 3a Pro / asteroids)” → Run workflow**.
-Inputs: `lto` (thin/none), `ksu_branch` (default `v3.3.2`), `make_release`. Output: an AnyKernel3 zip artifact
+Inputs: `lto` (thin/none), `ksu_branch` (default `v3.4.2`), `make_release`. Output: an AnyKernel3 zip artifact
 (and optionally a Release).
 
 The pipeline ([`.github/workflows/build.yml`](.github/workflows/build.yml)):
@@ -71,7 +70,7 @@ the fork fixes exactly that.
 
 1. Install `KernelFlasher_x.y.z.apk` from the fork above.
 2. Flash the AnyKernel3 zip **to the active slot** with it.
-3. Install the **KernelSU Manager** app (tiann) matching the pinned `v3.3.2` used by the
+3. Install the **KernelSU-Next Manager** app matching the pinned `v3.4.2` used by the
    build (workflow input `ksu_branch`), open it to confirm root.
 4. Configure SUSFS via a module as needed.
 
@@ -92,7 +91,7 @@ the fork fixes exactly that.
 
 ## Credits
 
-- [KernelSU](https://github.com/tiann/KernelSU) — tiann
+- [KernelSU-Next](https://github.com/KernelSU-Next/KernelSU-Next) — rifsxd
 - [susfs4ksu](https://gitlab.com/simonpunk/susfs4ksu) — simonpunk
 - [Baseband-guard](https://github.com/vc-teahouse/Baseband-guard) — vc-teahouse
 - [AnyKernel3](https://github.com/osm0sis/AnyKernel3) — osm0sis

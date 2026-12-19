@@ -10,8 +10,8 @@ on:
         default: none
         options: [none, thin]
       ksu_branch:
-        description: "KernelSU (tiann) tag/commit passed to setup.sh (pinned for SUSFS patch compat)"
-        default: v3.3.2
+        description: "KernelSU-Next tag/commit passed to setup.sh (pinned for SUSFS patch compat)"
+        default: v3.4.2
       make_release:
         description: "Also create a GitHub Release with the zip"
         type: boolean
@@ -29,6 +29,7 @@ env:
   # gitiles per-directory archive of exactly the clang Nothing built with.
   CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r487747c.tar.gz
   # --- Root / hiding stack ---------------------------------------------------
+  KSU_REPO: https://github.com/KernelSU-Next/KernelSU-Next
   SUSFS_REPO: https://gitlab.com/simonpunk/susfs4ksu
   SUSFS_BRANCH: gki-android14-6.1-dev   # SUSFS is versioned by GKI branch (android14-6.1), not by kernel patch level
   SUSFS_COMMIT: 6b7c4562        # pinned 2026-12-12 sync commit, paired with KernelSU v3.3.2 (dry-run verified clean)
@@ -67,13 +68,14 @@ jobs:
           toolchain/clang/bin/clang --version | head -1
 
       # -----------------------------------------------------------------------
-      # KernelSU (tiann) - official setup script adds KernelSU/
+      # KernelSU-Next - official setup script adds KernelSU/
       # and the drivers/kernelsu symlink, and patches Kconfig/Makefile.
       # -----------------------------------------------------------------------
-      - name: Integrate KernelSU (tiann)
+      - name: Integrate KernelSU-Next
         working-directory: kernel
         run: |
-          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/${{ inputs.ksu_branch }}/kernel/setup.sh" | bash -s ${{ inputs.ksu_branch }}
+          KSU_RAW=$(echo "$KSU_REPO" | sed 's#https://github.com/#https://raw.githubusercontent.com/#')
+          curl -LSs "$KSU_RAW/${{ inputs.ksu_branch }}/kernel/setup.sh" | bash -s ${{ inputs.ksu_branch }}
           echo "KSU_VERSION=$(cd KernelSU && git describe --tags 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
 
       # -----------------------------------------------------------------------
@@ -88,11 +90,14 @@ jobs:
           git -C ../susfs4ksu checkout "$SUSFS_COMMIT"
           cp ../susfs4ksu/kernel_patches/fs/* fs/
           cp ../susfs4ksu/kernel_patches/include/linux/* include/linux/
-          # KernelSU-side SUSFS enablement: adds the CONFIG_KSU_SUSFS* symbols and
-          # replaces sucompat (per susfs4ksu README, patch instruction steps 3+7).
-          # Must run after the KernelSU integration step above.
-          cp ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch KernelSU/
-          (cd KernelSU && patch -p1 < 10_enable_susfs_for_ksu.patch)
+          # KernelSU-side SUSFS enablement (tiann only): adds the CONFIG_KSU_SUSFS*
+          # symbols and replaces sucompat (per susfs4ksu README, patch instruction steps 3+7).
+          # Must run after the KernelSU integration step above. KernelSU-Next
+          # carries its own SUSFS support, so the kernel-side patch is enough there.
+          if echo "$KSU_REPO" | grep -q 'tiann/KernelSU'; then
+            cp ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch KernelSU/
+            (cd KernelSU && patch -p1 < 10_enable_susfs_for_ksu.patch)
+          fi
           PATCH=../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch
           patch -p1 --forward < "$PATCH" || true
           # sm7635/c/mr dropped <trace/hooks/blk.h> from fs/namespace.c, which
