@@ -88,12 +88,20 @@ jobs:
           git clone --depth=1 -b "$SUSFS_BRANCH" "$SUSFS_REPO" ../susfs4ksu
           cp ../susfs4ksu/kernel_patches/fs/* fs/
           cp ../susfs4ksu/kernel_patches/include/linux/* include/linux/
+          # KernelSU-side SUSFS enablement: adds the CONFIG_KSU_SUSFS* symbols and
+          # replaces sucompat (per susfs4ksu README, patch instruction steps 3+7).
+          # Must run after the KernelSU-Next integration step above.
+          cp ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch KernelSU-Next/
+          (cd KernelSU-Next && patch -p1 < 10_enable_susfs_for_ksu.patch)
           PATCH=../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch
           patch -p1 --forward < "$PATCH" || true
           # sm7635/c/mr dropped <trace/hooks/blk.h> from fs/namespace.c, which
           # breaks SUSFS hunk #1 context. Apply its two insertions manually;
           # the script also removes fs/namespace.c.rej when present.
           python3 "$GITHUB_WORKSPACE/scripts/fix_susfs_namespace.py"
+          # android14+ GKI: the protected-exports lists make vendor modules
+          # (WiFi) refuse to load against a SUSFS-patched kernel.
+          rm -f android/abi_gki_protected_exports_aarch64 android/abi_gki_protected_exports_x86_64
           # Fail loudly on any remaining rejects: a half-applied SUSFS patch
           # builds a kernel that reports SUSFS but hooks nothing.
           if find . -name '*.rej' | grep -q .; then
@@ -158,7 +166,11 @@ jobs:
       - name: Build Image
         working-directory: kernel
         run: |
+          # Match the stock uname suffix exactly so stock vendor modules accept
+          # this kernel (vermagic). Strip the -dirty tag from our patches too.
+          sed -i "s/printf '%s' -dirty/printf '%s' ''/" scripts/setlocalversion
           make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 \
+            LOCALVERSION="-android14-11-g4538f521463f-ab16467005" \
             CROSS_COMPILE=aarch64-linux-gnu- Image
           ls -lh out/arch/arm64/boot/
 
