@@ -50,9 +50,9 @@ if [ ! -d "$K" ]; then
   if [ "${KSU:-1}" = 1 ]; then
     KSU_RAW=$(echo "$KSU_REPO" | sed 's#https://github.com/#https://raw.githubusercontent.com/#')
     curl -LSs "$KSU_RAW/${KSU_BRANCH}/kernel/setup.sh" | bash -s "$KSU_BRANCH"
+    # Strip system_server execmem from the answer app UIDs get (PR #1795 approach)
+    python3 "$ROOT/scripts/patch_ksu_execmem_deny.py" "$K"
   fi
-  # Strip system_server execmem from the answer app UIDs get (PR #1795 approach)
-  python3 "$ROOT/scripts/patch_ksu_execmem_deny.py" "$K"
   # SUSFS (skipped when SUSFS=0 so CLEAN=1 SUSFS=0 gives a patch-free tree)
   if [ "${SUSFS:-1}" = 1 ]; then
     git clone -b "$SUSFS_BRANCH" "$SUSFS_REPO" "$W/susfs4ksu"
@@ -112,9 +112,15 @@ if [ "${BBG:-1}" = 1 ] && [ -n "$CUR_LSM" ] && ! echo "$CUR_LSM" | grep -qw base
 fi
 make O=out ARCH=arm64 LLVM=1 olddefconfig
 echo "toggles: BBG=${BBG:-1} SUSFS=${SUSFS:-1} | $(grep -E '^CONFIG_(BBG|KSU_SUSFS)=' out/.config | tr '\n' ' ')"
-for want in CONFIG_KSU=y CONFIG_KSU_SUSFS=y CONFIG_BBG=y; do
-  grep -qx "$want" out/.config || { echo "ERROR: $want missing"; exit 1; }
-done
+if [ "${KSU:-1}" = 1 ]; then
+  grep -qx 'CONFIG_KSU=y' out/.config || { echo 'ERROR: CONFIG_KSU=y missing'; exit 1; }
+  if [ "${SUSFS:-1}" = 1 ]; then
+    grep -qx 'CONFIG_KSU_SUSFS=y' out/.config || { echo 'ERROR: CONFIG_KSU_SUSFS=y missing'; exit 1; }
+  fi
+fi
+if [ "${BBG:-1}" = 1 ]; then
+  grep -qx 'CONFIG_BBG=y' out/.config || { echo 'ERROR: CONFIG_BBG=y missing'; exit 1; }
+fi
 
 # --- build -------------------------------------------------------------------
 # Match the stock uname suffix exactly so stock vendor modules accept this

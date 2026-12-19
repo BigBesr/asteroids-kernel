@@ -12,6 +12,9 @@ on:
       ksu_branch:
         description: "KernelSU-Next ref passed to setup.sh (dev-susfs carries CONFIG_KSU_SUSFS; pin a commit for reproducibility)"
         default: ca03c0f9b08dbf74694f3f5480bb39c9df3c43f2
+      ksu_repo:
+        description: "KernelSU source repository (tiann needs the KernelSU-side SUSFS enable patch)"
+        default: https://github.com/pershoot/KernelSU-Next
       make_release:
         description: "Also create a GitHub Release with the zip"
         type: boolean
@@ -29,7 +32,7 @@ env:
   # gitiles per-directory archive of exactly the clang Nothing built with.
   CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r487747c.tar.gz
   # --- Root / hiding stack ---------------------------------------------------
-  KSU_REPO: https://github.com/pershoot/KernelSU-Next
+  KSU_REPO: ${{ inputs.ksu_repo }}
   SUSFS_REPO: https://gitlab.com/simonpunk/susfs4ksu
   SUSFS_BRANCH: gki-android14-6.1-dev   # SUSFS is versioned by GKI branch (android14-6.1), not by kernel patch level
   SUSFS_COMMIT: 70a5e44087316611021e9cc355e6c19d5c01a1d2   # pinned 2026-12-18 sync commit (SUSFS v2.4.0)
