@@ -1,12 +1,12 @@
 # AnyKernel3 Ramdisk Mod Script
-# Nothing Phone (3a) Pro  -  asteroids / SM7635  -  GKI (boot partition, Image only)
+# Nothing Phone (3a) / (3a) Pro  -  asteroids / SM7635  -  GKI (boot partition, Image only)
 # osm0sis/AnyKernel3
 # Install flow mirrors samakshkambxj/Origin-Kernel's proven release config.
 
 ## AnyKernel setup
 properties() { '
-kernel.string=Nothing Phone 3a Pro Custom Kernel (asteroids) - KernelSU-Next + SUSFS
-do.devicecheck=0
+kernel.string=Nothing Phone 3a Custom Kernel (asteroids) - KernelSU-Next + SUSFS
+do.devicecheck=1
 do.modules=0
 do.systemless=0
 do.cleanup=1
@@ -20,9 +20,8 @@ supported.versions=
 supported.patchlevels=
 supported.vendorpatchlevels=
 '; } # end properties
-# TODO verify: set do.devicecheck=1 and put the exact `ro.product.device` /
-# `ro.product.vendor.device` value(s) of the 3a Pro into device.nameN before
-# public release, so the zip refuses to flash on the wrong device.
+# devicecheck on: device.name1/2 match ro.product.device=Asteroids, so the
+# zip refuses to flash on the wrong device.
 
 ### AnyKernel install
 ## boot shell variables

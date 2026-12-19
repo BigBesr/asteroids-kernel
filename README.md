@@ -1,8 +1,8 @@
-# Nothing Phone (3a) Pro — Custom Kernel (KernelSU-Next + SUSFS)
+# Nothing Phone (3a) / (3a) Pro — Custom Kernel (KernelSU-Next + SUSFS)
 
 Custom Android kernel for the **Nothing Phone (3a) Pro** — codename **`asteroids`**,
 SoC Qualcomm **SM7635** (Snapdragon 7s Gen 3, platform codename `pitti`),
-kernel **Linux 6.1.157** (GKI `android14-6.1`).
+kernel **Linux 6.1.172** (GKI `android14-6.1`).
 
 Built entirely in CI (GitHub Actions) from Nothing's official GPL source — no source
 tree is vendored here, only the build pipeline and device packaging.
@@ -24,8 +24,8 @@ tree is vendored here, only the build pipeline and device packaging.
 | | |
 |---|---|
 | Repo | [`NothingOSS/android_kernel_msm-6.1_nothing_sm7635`](https://github.com/NothingOSS/android_kernel_msm-6.1_nothing_sm7635) |
-| Branch | `sm7635/b/mr` |
-| Version | **6.1.157** (`android14-6.1-keystone-qcom-release.6.1.157+`, NOS 4.1 Asteroids) |
+| Branch | `sm7635/c/mr` |
+| Version | **6.1.172** (`android14-6.1-keystone-qcom-release.6.1.172+`, NOS 5 Asteroids) |
 | Config | **pure `gki_defconfig`** (+ our add-on fragment). The flashable `boot` Image is generic GKI; `vendor/pitti_GKI.config` is for the vendor-module build and must NOT be merged in — doing so bakes Qualcomm drivers into the Image that conflict with the stock `vendor_dlkm` modules and bootloops. |
 | Toolchain | AOSP clang `r487747c`, `LLVM=1` (matches `build.config.constants`) |
 
@@ -37,7 +37,7 @@ Inputs: `lto` (thin/none), `ksu_branch`, `make_release`. Output: an AnyKernel3 z
 
 The pipeline ([`.github/workflows/build.yml`](.github/workflows/build.yml)):
 
-1. Clones the kernel (`sm7635/b/mr`) and the pinned AOSP clang.
+1. Clones the kernel (`sm7635/c/mr`) and the pinned AOSP clang.
 2. Integrates KernelSU-Next (`kernel/setup.sh`).
 3. Applies SUSFS (copies kernel-side files + `50_add_susfs_in_gki-android14-6.1.patch`).
 4. Integrates Baseband-guard.
@@ -49,7 +49,7 @@ The pipeline ([`.github/workflows/build.yml`](.github/workflows/build.yml)):
 > which is **not** in this repo — Qualcomm's bazel/kleaf build needs the full `kernel_platform`
 > manifest (prebuilts, external, `build/`). A bare clone can't run it. For a GKI root kernel we
 > only need the `Image`, so the pipeline builds it directly and flashes it via AnyKernel3, keeping
-> the stock `vendor_dlkm`/modules (they load because we build from Nothing's exact 6.1.157 source).
+> the stock `vendor_dlkm`/modules (they load because we build from Nothing's exact 6.1.172 source).
 
 ## Flashing
 

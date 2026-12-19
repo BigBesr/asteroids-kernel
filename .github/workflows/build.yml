@@ -30,7 +30,7 @@ env:
   CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r487747c.tar.gz
   # --- Root / hiding stack ---------------------------------------------------
   SUSFS_REPO: https://gitlab.com/simonpunk/susfs4ksu
-  SUSFS_BRANCH: gki-android14-6.1-dev   # SUSFS is versioned by GKI branch, not by .157
+  SUSFS_BRANCH: gki-android14-6.1-dev   # SUSFS is versioned by GKI branch (android14-6.1), not by kernel patch level
   BBGUARD_REPO: https://github.com/vc-teahouse/Baseband-guard
   ANYKERNEL_REPO: https://github.com/osm0sis/AnyKernel3
 
@@ -89,8 +89,15 @@ jobs:
           cp ../susfs4ksu/kernel_patches/fs/* fs/
           cp ../susfs4ksu/kernel_patches/include/linux/* include/linux/
           PATCH=../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch
-          # Non-fatal: if the tree already carries hunks, --forward keeps going.
-          patch -p1 --forward < "$PATCH" || echo "::warning::SUSFS patch had rejects - check *.rej (TODO)"
+          patch -p1 --forward < "$PATCH"
+          # Fail loudly on rejects: a half-applied SUSFS patch builds a kernel
+          # that reports SUSFS but hooks nothing.
+          if find . -name '*.rej' | grep -q .; then
+            echo "::error::SUSFS patch rejects:"
+            find . -name '*.rej' | head -20
+            exit 1
+          fi
+          test -f fs/susfs.c || { echo "::error::fs/susfs.c missing after SUSFS copy"; exit 1; }
 
       # -----------------------------------------------------------------------
       # Baseband-guard (LSM). Its setup.sh drops security/baseband_guard/ into
@@ -139,7 +146,10 @@ jobs:
           fi
           make O=out ARCH=arm64 LLVM=1 olddefconfig
           echo "CONFIG_LSM => $(sed -n 's/^CONFIG_LSM=//p' out/.config)"
-          grep -E "CONFIG_KSU|CONFIG_KSU_SUSFS|CONFIG_TCP_CONG_BBR|CONFIG_LTO_CLANG" out/.config || true
+          grep -E "CONFIG_KSU|CONFIG_KSU_SUSFS|CONFIG_BBG|CONFIG_TCP_CONG_BBR|CONFIG_LTO_CLANG" out/.config || true
+          grep -qx "CONFIG_KSU=y" out/.config || { echo "::error::CONFIG_KSU=y missing - KernelSU-Next integration failed"; exit 1; }
+          grep -qx "CONFIG_KSU_SUSFS=y" out/.config || { echo "::error::CONFIG_KSU_SUSFS=y missing - SUSFS patch/integration failed"; exit 1; }
+          grep -qx "CONFIG_BBG=y" out/.config || { echo "::error::CONFIG_BBG=y missing - Baseband-guard integration failed"; exit 1; }
 
       - name: Build Image
         working-directory: kernel
@@ -154,7 +164,7 @@ jobs:
       - name: Package AnyKernel3 zip
         run: |
           git clone --depth=1 "$ANYKERNEL_REPO" ak3
-          # AnyKernel3 ships 32-bit ARM tools; the 3a Pro (SM7635, Android 16) has
+          # AnyKernel3 ships 32-bit ARM tools; the 3a (SM7635, Android 17) has
           # no 32-bit userspace, so busybox/magiskboot abort ("busybox setup
           # failed"). Swap in the official arm64 binaries from Magisk (run on every
           # modern arm64 device regardless of 32-bit support).
