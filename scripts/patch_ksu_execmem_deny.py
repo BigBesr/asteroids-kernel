@@ -46,8 +46,9 @@ static u32 ksu_execmem_deny_mask(u16 tclass)
 """
 
 BLOCK = """    /* ku_execmem_deny: Nothing's stock policy allows system_server execmem;
-     * strip that bit from the answer app UIDs receive. */
-    if (!strncmp(scon, "u:r:system_server:", 18) && !strncmp(tcon, "u:r:system_server:", 18)) {
+     * strip that bit from the answer app UIDs receive (never for root). */
+    if (current_uid().val >= 10000 && !strncmp(scon, "u:r:system_server:", 18) &&
+        !strncmp(tcon, "u:r:system_server:", 18)) {
         u32 deny_mask = ksu_execmem_deny_mask(tclass);
 
         if (deny_mask)
@@ -55,7 +56,7 @@ BLOCK = """    /* ku_execmem_deny: Nothing's stock policy allows system_server e
     }
 """
 
-ANCHOR_FN = "static ssize_t my_write_access(struct file *file, char *buf, size_t size)"
+ANCHOR_FN = "ssize_t my_write_access(struct file *file, char *buf, size_t size)"
 ANCHOR_AV = "    security_compute_av_user_with_policy(backup_sepolicy, ssid, tsid, tclass, &avd);"
 
 

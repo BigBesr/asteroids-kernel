@@ -68,7 +68,7 @@ jobs:
           toolchain/clang/bin/clang --version | head -1
 
       # -----------------------------------------------------------------------
-      # KernelSU-Next - official setup script adds KernelSU/
+      # KernelSU-Next - official setup script adds KernelSU-Next/
       # and the drivers/kernelsu symlink, and patches Kconfig/Makefile.
       # -----------------------------------------------------------------------
       - name: Integrate KernelSU-Next
@@ -76,11 +76,11 @@ jobs:
         run: |
           KSU_RAW=$(echo "$KSU_REPO" | sed 's#https://github.com/#https://raw.githubusercontent.com/#')
           curl -LSs "$KSU_RAW/${{ inputs.ksu_branch }}/kernel/setup.sh" | bash -s ${{ inputs.ksu_branch }}
+          echo "KSU_VERSION=$(cd KernelSU-Next && git describe --tags 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
 
       - name: Apply execmem deny override (selinux_hide)
         working-directory: kernel
         run: python3 "$GITHUB_WORKSPACE/scripts/patch_ksu_execmem_deny.py" .
-          echo "KSU_VERSION=$(cd KernelSU && git describe --tags 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
 
       # -----------------------------------------------------------------------
       # SUSFS: copy kernel-side files, apply the GKI patch for android14-6.1,
