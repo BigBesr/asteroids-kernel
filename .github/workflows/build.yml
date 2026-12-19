@@ -20,7 +20,7 @@ on:
 env:
   # --- Target kernel ---------------------------------------------------------
   KERNEL_REPO: https://github.com/NothingOSS/android_kernel_msm-6.1_nothing_sm7635
-  KERNEL_BRANCH: sm7635/b/mr          # NOS 4.1 asteroids, kernel 6.1.157
+  KERNEL_BRANCH: sm7635/c/mr          # NOS 5 asteroids, kernel 6.1.172 (Android 17)
   DEVICE: asteroids
   QCOM_TARGET: pitti                  # SM7635 platform codename (define_pitti in BUILD.bazel)
   # NB: vendor/pitti_GKI.config is intentionally NOT merged — see defconfig step.
