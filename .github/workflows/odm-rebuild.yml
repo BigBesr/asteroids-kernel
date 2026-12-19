@@ -50,6 +50,20 @@ jobs:
             echo "::error::rebuilt image ($size) exceeds the original partition image ($limit)"
             exit 1
           fi
+      - name: Verify rebuilt image contents
+        run: |
+          mkdir -p verify_dir
+          sudo fsck.erofs --extract=verify_dir odm_patched.img
+          want=$(sha256sum assets/odm_precompiled_sepolicy_patched.bin | cut -d' ' -f1)
+          got=$(sudo sha256sum verify_dir/etc/selinux/precompiled_sepolicy | cut -d' ' -f1)
+          echo "policy sha256 expected=$want"
+          echo "policy sha256 in image=$got"
+          if [ "$want" != "$got" ]; then
+            echo "::error::rebuilt ODM does not contain the patched policy"
+            exit 1
+          fi
+          sudo diff -qr odm_dir verify_dir | head -20 || true
+          echo "ODM_VERIFY_OK"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
