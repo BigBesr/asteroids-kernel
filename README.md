@@ -9,10 +9,10 @@ tree is vendored here, only the build pipeline and device packaging.
 
 ## Features
 
-- **KernelSU** (tiann) `v3.3.2` pinned — kernel-level root; hooks via tracepoints/kprobes, and
-  the SUSFS enable patch replaces its `sucompat` implementation.
-- **SUSFS** (susfs4ksu, branch `gki-android14-6.1-dev`, pinned `6b7c4562`) — hide root from
-  Play Integrity / banking / games.
+- **KernelSU-Next** (pershoot `dev-susfs`, pinned `ca03c0f9`) — kernel-level root with
+  `CONFIG_KSU_SUSFS` integration.
+- **SUSFS** (susfs4ksu, branch `gki-android14-6.1-dev`, pinned `70a5e440`, v2.4.0) — hide root
+  from Play Integrity / banking / games.
 - **Baseband-guard** (vc-teahouse) — lightweight LSM blocking writes to critical partitions/nodes.
 - **BBR** congestion control + `fq` qdisc (network tweaks).
 - `TMPFS_XATTR` / `TMPFS_POSIX_ACL` (Mountify support).
@@ -34,7 +34,7 @@ tree is vendored here, only the build pipeline and device packaging.
 ## Build
 
 Push this repo to GitHub, then run **Actions → “Build Kernel (Nothing 3a Pro / asteroids)” → Run workflow**.
-Inputs: `lto` (thin/none), `ksu_branch` (default `v3.3.2`), `make_release`. Output: an AnyKernel3 zip artifact
+Inputs: `lto` (thin/none), `ksu_branch` (default `ca03c0f9`, pershoot dev-susfs), `make_release`. Output: an AnyKernel3 zip artifact
 (and optionally a Release).
 
 The pipeline ([`.github/workflows/build.yml`](.github/workflows/build.yml)):
@@ -71,8 +71,8 @@ the fork fixes exactly that.
 
 1. Install `KernelFlasher_x.y.z.apk` from the fork above.
 2. Flash the AnyKernel3 zip **to the active slot** with it.
-3. Install the **KernelSU Manager** app (tiann) matching the pinned `v3.3.2` used by the
-   build (workflow input `ksu_branch`), open it to confirm root.
+3. Install the **KernelSU-Next Manager** app matching the KSU-Next build used by the
+   kernel (check `KSU_VERSION` in the build log), open it to confirm root.
 4. Configure SUSFS via a module as needed.
 
 > Only for the 3a Pro (`asteroids`). Device-check is **on**: `anykernel.sh` requires
@@ -92,7 +92,8 @@ the fork fixes exactly that.
 
 ## Credits
 
-- [KernelSU](https://github.com/tiann/KernelSU) — tiann
+- [KernelSU-Next](https://github.com/KernelSU-Next/KernelSU-Next) — rifsxd
+- [KernelSU-Next dev-susfs](https://github.com/pershoot/KernelSU-Next) — pershoot
 - [susfs4ksu](https://gitlab.com/simonpunk/susfs4ksu) — simonpunk
 - [Baseband-guard](https://github.com/vc-teahouse/Baseband-guard) — vc-teahouse
 - [AnyKernel3](https://github.com/osm0sis/AnyKernel3) — osm0sis

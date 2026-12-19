@@ -14,10 +14,11 @@ KERNEL_BRANCH=sm7635/c/mr
 CLANG_URL=https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r487747c.tar.gz
 SUSFS_REPO=https://gitlab.com/simonpunk/susfs4ksu
 SUSFS_BRANCH=gki-android14-6.1-dev
-SUSFS_COMMIT=6b7c4562        # keep in sync with build.yml
+SUSFS_COMMIT=70a5e44087316611021e9cc355e6c19d5c01a1d2   # 2026-12-18 sync (SUSFS v2.4.0), keep in sync with build.yml
 BBGUARD_REPO=https://github.com/vc-teahouse/Baseband-guard
 ANYKERNEL_REPO=https://github.com/osm0sis/AnyKernel3
-KSU_BRANCH=v3.3.2            # tiann KernelSU tag, same as build.yml input default
+KSU_REPO=https://github.com/pershoot/KernelSU-Next
+KSU_BRANCH=ca03c0f9b08dbf74694f3f5480bb39c9df3c43f2  # dev-susfs commit (CONFIG_KSU_SUSFS), same as build.yml default
 
 W="$ROOT/build"                 # all working files live here
 [ "${CLEAN:-0}" = "1" ] && rm -rf "$W"
@@ -45,9 +46,10 @@ K="$W/kernel"
 if [ ! -d "$K" ]; then
   git clone --depth=1 -b "$KERNEL_BRANCH" "$KERNEL_REPO" "$K"
   cd "$K"
-  # KernelSU (tiann) - skipped when KSU=0 -> plain stock-config baseline
+  # KernelSU-Next (skipped when KSU=0 -> plain stock-config baseline)
   if [ "${KSU:-1}" = 1 ]; then
-    curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_BRANCH}/kernel/setup.sh" | bash -s "$KSU_BRANCH"
+    KSU_RAW=$(echo "$KSU_REPO" | sed 's#https://github.com/#https://raw.githubusercontent.com/#')
+    curl -LSs "$KSU_RAW/${KSU_BRANCH}/kernel/setup.sh" | bash -s "$KSU_BRANCH"
   fi
   # SUSFS (skipped when SUSFS=0 so CLEAN=1 SUSFS=0 gives a patch-free tree)
   if [ "${SUSFS:-1}" = 1 ]; then
@@ -55,8 +57,9 @@ if [ ! -d "$K" ]; then
     git -C "$W/susfs4ksu" checkout "$SUSFS_COMMIT"
     cp "$W"/susfs4ksu/kernel_patches/fs/* fs/
     cp "$W"/susfs4ksu/kernel_patches/include/linux/* include/linux/
-    if [ "${KSU:-1}" = 1 ]; then
+    if [ "${KSU:-1}" = 1 ] && echo "$KSU_REPO" | grep -q 'tiann/KernelSU'; then
       # KernelSU-side SUSFS enablement (adds CONFIG_KSU_SUSFS*, replaces sucompat).
+      # KernelSU-Next carries its own SUSFS support, so this is tiann-only.
       cp "$W/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" KernelSU/
       ( cd KernelSU && patch -p1 < 10_enable_susfs_for_ksu.patch )
     fi
