@@ -40,7 +40,8 @@ Inputs: `lto` (thin/none), `ksu_branch` (default `ca03c0f9`, pershoot dev-susfs)
 The pipeline ([`.github/workflows/build.yml`](.github/workflows/build.yml)):
 
 1. Clones the kernel (`sm7635/c/mr`) and the pinned AOSP clang.
-2. Integrates KernelSU (tiann, `kernel/setup.sh`, pinned tag).
+2. Integrates KernelSU-Next (`kernel/setup.sh`, pinned `ca03c0f9` dev-susfs) and applies the
+   execmem deny override to `selinux_hide` (`scripts/patch_ksu_execmem_deny.py`, PR #1795 approach).
 3. Applies SUSFS: copies kernel-side files, applies `50_add_susfs_in_gki-android14-6.1.patch`
    (with `scripts/fix_susfs_namespace.py` for the `trace/hooks/blk.h` hunk), applies the
    KernelSU-side `10_enable_susfs_for_ksu.patch`, drops the GKI protected-exports lists,
