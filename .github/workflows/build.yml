@@ -31,6 +31,7 @@ env:
   # --- Root / hiding stack ---------------------------------------------------
   SUSFS_REPO: https://gitlab.com/simonpunk/susfs4ksu
   SUSFS_BRANCH: gki-android14-6.1-dev   # SUSFS is versioned by GKI branch (android14-6.1), not by kernel patch level
+  SUSFS_COMMIT: 91209dee        # pinned 2026-10-19 sync commit, paired with KernelSU-Next v3.4.2
   BBGUARD_REPO: https://github.com/vc-teahouse/Baseband-guard
   ANYKERNEL_REPO: https://github.com/osm0sis/AnyKernel3
 
@@ -85,7 +86,8 @@ jobs:
       - name: Apply SUSFS
         working-directory: kernel
         run: |
-          git clone --depth=1 -b "$SUSFS_BRANCH" "$SUSFS_REPO" ../susfs4ksu
+          git clone -b "$SUSFS_BRANCH" "$SUSFS_REPO" ../susfs4ksu
+          git -C ../susfs4ksu checkout "$SUSFS_COMMIT"
           cp ../susfs4ksu/kernel_patches/fs/* fs/
           cp ../susfs4ksu/kernel_patches/include/linux/* include/linux/
           # KernelSU-side SUSFS enablement: adds the CONFIG_KSU_SUSFS* symbols and
