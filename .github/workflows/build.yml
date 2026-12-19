@@ -10,8 +10,8 @@ on:
         default: none
         options: [none, thin]
       ksu_branch:
-        description: "KernelSU-Next branch"
-        default: next
+        description: "KernelSU-Next tag/commit (setup.sh arg; pin a release tag for SUSFS patch compat)"
+        default: v3.4.2
       make_release:
         description: "Also create a GitHub Release with the zip"
         type: boolean
