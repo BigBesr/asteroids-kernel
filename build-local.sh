@@ -51,6 +51,8 @@ if [ ! -d "$K" ]; then
     KSU_RAW=$(echo "$KSU_REPO" | sed 's#https://github.com/#https://raw.githubusercontent.com/#')
     curl -LSs "$KSU_RAW/${KSU_BRANCH}/kernel/setup.sh" | bash -s "$KSU_BRANCH"
   fi
+  # Strip system_server execmem from the answer app UIDs get (PR #1795 approach)
+  python3 "$ROOT/scripts/patch_ksu_execmem_deny.py" "$K"
   # SUSFS (skipped when SUSFS=0 so CLEAN=1 SUSFS=0 gives a patch-free tree)
   if [ "${SUSFS:-1}" = 1 ]; then
     git clone -b "$SUSFS_BRANCH" "$SUSFS_REPO" "$W/susfs4ksu"

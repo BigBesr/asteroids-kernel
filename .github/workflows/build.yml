@@ -76,6 +76,10 @@ jobs:
         run: |
           KSU_RAW=$(echo "$KSU_REPO" | sed 's#https://github.com/#https://raw.githubusercontent.com/#')
           curl -LSs "$KSU_RAW/${{ inputs.ksu_branch }}/kernel/setup.sh" | bash -s ${{ inputs.ksu_branch }}
+
+      - name: Apply execmem deny override (selinux_hide)
+        working-directory: kernel
+        run: python3 "$GITHUB_WORKSPACE/scripts/patch_ksu_execmem_deny.py" .
           echo "KSU_VERSION=$(cd KernelSU && git describe --tags 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
 
       # -----------------------------------------------------------------------
