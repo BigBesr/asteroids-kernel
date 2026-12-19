@@ -78,7 +78,10 @@ jobs:
         working-directory: kernel
         run: |
           KSU_RAW=$(echo "$KSU_REPO" | sed 's#https://github.com/#https://raw.githubusercontent.com/#')
-          curl -LSs "$KSU_RAW/${{ inputs.ksu_branch }}/kernel/setup.sh" | bash -s ${{ inputs.ksu_branch }}
+          # -f: fail on HTTP errors instead of piping an error page into bash
+          curl -fLSs "$KSU_RAW/${{ inputs.ksu_branch }}/kernel/setup.sh" -o /tmp/ksu-setup.sh
+          head -1 /tmp/ksu-setup.sh | grep -q '^#!' || { echo "::error::setup.sh is not a shell script"; exit 1; }
+          bash /tmp/ksu-setup.sh ${{ inputs.ksu_branch }}
           echo "KSU_VERSION=$(cd KernelSU-Next && git describe --tags 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
 
       - name: Apply execmem deny override (selinux_hide)
@@ -106,7 +109,9 @@ jobs:
             (cd KernelSU && patch -p1 < 10_enable_susfs_for_ksu.patch)
           fi
           PATCH=../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch
-          patch -p1 --forward < "$PATCH" || true
+          if ! patch -p1 --forward < "$PATCH"; then
+            echo "::warning::SUSFS patch returned non-zero (hunk #1 is fixed below; .rej check is authoritative)"
+          fi
           # sm7635/c/mr dropped <trace/hooks/blk.h> from fs/namespace.c, which
           # breaks SUSFS hunk #1 context. Apply its two insertions manually;
           # the script also removes fs/namespace.c.rej when present.

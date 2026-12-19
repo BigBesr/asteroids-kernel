@@ -49,7 +49,9 @@ if [ ! -d "$K" ]; then
   # KernelSU-Next (skipped when KSU=0 -> plain stock-config baseline)
   if [ "${KSU:-1}" = 1 ]; then
     KSU_RAW=$(echo "$KSU_REPO" | sed 's#https://github.com/#https://raw.githubusercontent.com/#')
-    curl -LSs "$KSU_RAW/${KSU_BRANCH}/kernel/setup.sh" | bash -s "$KSU_BRANCH"
+    curl -fLSs "$KSU_RAW/${KSU_BRANCH}/kernel/setup.sh" -o "$W/ksu-setup.sh"
+    head -1 "$W/ksu-setup.sh" | grep -q '^#!' || { echo "setup.sh is not a shell script"; exit 1; }
+    bash "$W/ksu-setup.sh" "$KSU_BRANCH"
     # Strip system_server execmem from the answer app UIDs get (PR #1795 approach)
     python3 "$ROOT/scripts/patch_ksu_execmem_deny.py" "$K"
   fi
@@ -65,7 +67,9 @@ if [ ! -d "$K" ]; then
       cp "$W/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" KernelSU/
       ( cd KernelSU && patch -p1 < 10_enable_susfs_for_ksu.patch )
     fi
-    patch -p1 --forward < "$W/susfs4ksu/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch" || true
+    if ! patch -p1 --forward < "$W/susfs4ksu/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch"; then
+      echo "WARN: SUSFS patch returned non-zero (hunk #1 is fixed below; .rej check is authoritative)"
+    fi
     # sm7635/c/mr dropped <trace/hooks/blk.h> from fs/namespace.c -> fix hunk #1.
     python3 "$ROOT/scripts/fix_susfs_namespace.py"
     # Protected-exports lists make stock vendor modules (WiFi) refuse to load.
