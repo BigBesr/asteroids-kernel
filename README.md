@@ -1,6 +1,14 @@
 # Nothing Phone (3a) / (3a) Pro — Custom Kernel (KernelSU + SUSFS)
 
-Custom Android kernel for the **Nothing Phone (3a)/(3a) Pro** — codename **`asteroids`**,
+> [!WARNING]
+> **Personal experiments only.** This repository is my own testing ground for a
+> Nothing Phone (3a) kernel: root hiding, SELinux experiments, OrangeFox recovery
+> and ODM policy rebuilds. It is provided **"as is", with no warranty of any kind**.
+> Flashing kernels, recoveries or partitions can brick, wipe or void your device.
+> **I am not responsible for anything that happens to your device or data if you
+> use this.** Do not use it unless you are prepared to lose the device.
+
+Personal experiments with a custom Android kernel for the **Nothing Phone (3a)/(3a) Pro** — codename **`asteroids`**,
 SoC Qualcomm **SM7635** (Snapdragon 7s Gen 3, platform codename `pitti`),
 kernel **Linux 6.1.172** (GKI `android14-6.1`).
 
