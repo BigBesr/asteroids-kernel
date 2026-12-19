@@ -43,9 +43,11 @@ block = (
     "\n"
 )
 assert anchor in t, "mount-count comment anchor not found in fs/namespace.c"
-# NOTE: match on the extern decl, not CL_COPY_MNT_NS - the stock tree already
-# contains CL_COPY_MNT_NS_FILE usages, which would false-positive the guard.
-if "susfs_is_current_ksu_domain" not in t:
+# NOTE: match on the extern DECLARATION, not the function name - after the
+# SUSFS patch applies its other hunks, call sites of
+# susfs_is_current_ksu_domain() already exist in the file, which would
+# false-positive a name-based guard and skip the declaration block.
+if "extern bool susfs_is_current_ksu_domain(void);" not in t:
     t = t.replace(anchor, block + anchor, 1)
 
 p.write_text(t, encoding="utf-8")
