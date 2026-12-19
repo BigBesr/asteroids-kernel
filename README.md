@@ -3,7 +3,7 @@
 > [!WARNING]
 > **Personal experiments only.** This repository is my own testing ground for a
 > Nothing Phone (3a) kernel: root hiding, SELinux experiments, OrangeFox recovery
-> and ODM policy rebuilds. It is provided **"as is", with no warranty of any kind**.
+> and ODM policy rebuilds, and it's not perfect. It is provided **"as is", with no warranty of any kind**.
 > Flashing kernels, recoveries or partitions can brick, wipe or void your device.
 > **I am not responsible for anything that happens to your device or data if you
 > use this.** Do not use it unless you are prepared to lose the device.
