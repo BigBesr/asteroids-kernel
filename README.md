@@ -21,7 +21,7 @@ tree is vendored here, only the build pipeline and device packaging.
   `CONFIG_KSU_SUSFS` integration.
 - **SUSFS** (susfs4ksu, branch `gki-android14-6.1-dev`, pinned `70a5e440`, v2.4.0) — hide root
   from Play Integrity / banking / games.
-- **Baseband-guard** (vc-teahouse) — lightweight LSM blocking writes to critical partitions/nodes.
+- **Baseband-guard** (vc-teahouse, pinned `48d9fdea`) — lightweight LSM blocking writes to critical partitions/nodes.
 - **BBR** congestion control + `fq` qdisc (network tweaks).
 - `TMPFS_XATTR` / `TMPFS_POSIX_ACL` (Mountify support).
 - **LTO: none by default** — the stock kernel ships `LTO_NONE` and we reuse the
@@ -42,30 +42,48 @@ tree is vendored here, only the build pipeline and device packaging.
 ## Build
 
 Push this repo to GitHub, then run **Actions → “Build Kernel (Nothing 3a Pro / asteroids)” → Run workflow**.
-Inputs: `lto` (thin/none), `ksu_branch` (default `ca03c0f9`, pershoot dev-susfs), `make_release`. Output: an AnyKernel3 zip artifact
+Inputs: `lto` (thin/none), `ksu_repo` (default pershoot KernelSU-Next), `ksu_branch`
+(default `ca03c0f9`, a commit/tag/branch ref), `make_release`. Output: an AnyKernel3 zip artifact
 (and optionally a Release).
 
 The pipeline ([`.github/workflows/build.yml`](.github/workflows/build.yml)):
 
 1. Clones the kernel (`sm7635/c/mr`) and the pinned AOSP clang.
-2. Integrates KernelSU-Next (`kernel/setup.sh`, pinned `ca03c0f9` dev-susfs) and applies the
-   execmem deny override to `selinux_hide` (`scripts/patch_ksu_execmem_deny.py`, PR #1795 approach).
+2. Clones KernelSU at the requested `ksu_repo` / `ksu_branch` ref and wires it into
+   `drivers/kernelsu` directly (the upstream `kernel/setup.sh` is avoided: it hardcodes its
+   own repo and hides a failed checkout).
 3. Applies SUSFS: copies kernel-side files, applies `50_add_susfs_in_gki-android14-6.1.patch`
-   (with `scripts/fix_susfs_namespace.py` for the `trace/hooks/blk.h` hunk), applies the
-   KernelSU-side enable patch (tiann root only), drops the GKI protected-exports lists,
-   and fails loudly on any `.rej`.
-4. Integrates Baseband-guard.
+   (with `scripts/fix_susfs_namespace.py` for the `trace/hooks/blk.h` hunk; it only clears
+   `namespace.c.rej` when that known hunk is the sole reject), applies the KernelSU-side
+   enable patch automatically when the KernelSU tree has no built-in `CONFIG_KSU_SUSFS`
+   (vanilla tiann/forks), drops the GKI protected-exports lists, and fails loudly on any
+   remaining `.rej`. Then applies the execmem deny override to `selinux_hide`
+   (`scripts/patch_ksu_execmem_deny.py`, PR #1795 approach).
+4. Integrates Baseband-guard at pinned commit `48d9fdea` (symlink + `security/Makefile` +
+   `security/Kconfig` wiring; upstream `setup.sh` double-clones, is not idempotent and
+   aborts on Ubuntu's `mawk`). `CONFIG_LSM` must contain `baseband_guard`; the step appends
+   it and fails if it is missing.
 5. Merges `gki_defconfig` + [`configs/nothing_asteroids_addons.config`](configs/nothing_asteroids_addons.config)
    (never `vendor/pitti_GKI.config`).
 6. Builds the GKI `Image` (`make … LLVM=1 Image`, LTO none by default, stock `LOCALVERSION`
    suffix so stock vendor modules accept the vermagic).
-7. Packs [`anykernel3/anykernel.sh`](anykernel3/anykernel.sh) + `Image` into a flashable zip.
+7. Packs [`anykernel3/anykernel.sh`](anykernel3/anykernel.sh) + `Image` into a flashable zip
+   using pinned AnyKernel3 commit `41f04bdb` and the arm64 Magisk `v31.1` tools.
 
 > **Why plain `make` and not `bazel`?** The repo's `BUILD.bazel` loads `//build/kernel/kleaf`,
 > which is **not** in this repo — Qualcomm's bazel/kleaf build needs the full `kernel_platform`
 > manifest (prebuilts, external, `build/`). A bare clone can't run it. For a GKI root kernel we
 > only need the `Image`, so the pipeline builds it directly and flashes it via AnyKernel3, keeping
 > the stock `vendor_dlkm`/modules (they load because we build from Nothing's exact 6.1.172 source).
+
+## ODM policy rebuild
+
+[`.github/workflows/odm-rebuild.yml`](.github/workflows/odm-rebuild.yml) rebuilds the `/odm`
+EROFS image with a patched `etc/selinux/precompiled_sepolicy` (denies `system_server`
+`execmem`). Ubuntu 24.04's `erofs-utils` 1.7.1 cannot extract xattrs, which would strip
+every SELinux label from `/odm`; the workflow therefore builds pinned `erofs-utils`
+v1.8.10 from source, extracts with `--xattrs --preserve`, and verifies contents, ownership,
+modes and xattrs across the extract → `mkfs.erofs` round trip.
 
 ## Flashing
 
@@ -94,7 +112,6 @@ the fork fixes exactly that.
   `fastboot boot` before flashing.
 - **SUSFS pin** — `70a5e440` is a dev-branch sync commit; if SUSFS misbehaves, bisect
   against the previous pinned commit in `build.yml`.
-- **Baseband-guard** — confirm `setup.sh` path/name and the real Kconfig symbol (`CONFIG_BBG`).
 - **BBRv3** — only BBRv1 (`CONFIG_TCP_CONG_BBR`) is a Kconfig option in `android14-6.1`.
   BBRv3 requires patching `net/ipv4/tcp_bbr.c` — not included.
 - **Droidspaces-OSS** — evaluated as optional; not integrated.

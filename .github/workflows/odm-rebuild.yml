@@ -14,35 +14,67 @@ on:
 permissions:
   contents: read
 
+env:
+  # erofs-utils v1.8.10 (pinned commit). Ubuntu 24.04 ships 1.7.1, whose
+  # fsck.erofs --extract does not restore xattrs at all; even >=1.8 requires
+  # --xattrs explicitly. Without them every SELinux label on /odm is lost.
+  EROFS_UTILS_COMMIT: 51b5939b5f783221310d25146e6a2019ba8129b6
+
 jobs:
   rebuild:
     runs-on: ubuntu-latest
     steps:
-      - name: Install erofs-utils
+      - name: Build erofs-utils (xattr-aware extract)
         run: |
+          set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq erofs-utils
+          sudo apt-get install -y -qq --no-install-recommends \
+            autoconf automake libtool pkg-config liblz4-dev zlib1g-dev make gcc curl
+          curl -fLSs "https://github.com/erofs/erofs-utils/archive/${EROFS_UTILS_COMMIT}.tar.gz" -o erofs-utils.tar.gz
+          mkdir -p erofs-utils-src
+          tar -xzf erofs-utils.tar.gz -C erofs-utils-src --strip-components=1
+          cd erofs-utils-src
+          ./autogen.sh
+          ./configure --enable-lz4 --disable-lzma --without-selinux
+          make -j"$(nproc)"
+          sudo make install
+          /usr/local/bin/fsck.erofs --version
+          /usr/local/bin/mkfs.erofs --version
       - name: Download assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
         run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::invalid release tag input"
+            exit 1
+          fi
           mkdir -p assets
-          gh release download "${{ inputs.tag }}" -R "$GITHUB_REPOSITORY" \
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" \
             -p 'odm_a_261209_backup.img' -p 'odm_precompiled_sepolicy_patched.bin' -D assets
           ls -la assets
+          test -f assets/odm_a_261209_backup.img
+          test -f assets/odm_precompiled_sepolicy_patched.bin
       - name: Extract ODM
         run: |
+          set -euo pipefail
+          rm -rf odm_dir
           mkdir -p odm_dir
-          sudo fsck.erofs --extract=odm_dir assets/odm_a_261209_backup.img
+          sudo /usr/local/bin/fsck.erofs --xattrs --preserve --extract=odm_dir assets/odm_a_261209_backup.img
+          test -f odm_dir/etc/selinux/precompiled_sepolicy
           sudo ls -la odm_dir/etc/selinux/ | head -5
       - name: Replace SELinux policy
         run: |
+          set -euo pipefail
           sudo cp assets/odm_precompiled_sepolicy_patched.bin odm_dir/etc/selinux/precompiled_sepolicy
           sudo chown 0:0 odm_dir/etc/selinux/precompiled_sepolicy
           sudo chmod 644 odm_dir/etc/selinux/precompiled_sepolicy
       - name: Rebuild erofs
         run: |
-          sudo mkfs.erofs -zlz4hc,9 odm_patched.img odm_dir
+          set -euo pipefail
+          rm -f odm_patched.img
+          sudo /usr/local/bin/mkfs.erofs -zlz4hc,9 odm_patched.img odm_dir
           ls -la odm_patched.img assets/odm_a_261209_backup.img
           size=$(stat -c %s odm_patched.img)
           limit=$(stat -c %s assets/odm_a_261209_backup.img)
@@ -52,8 +84,10 @@ jobs:
           fi
       - name: Verify rebuilt image contents
         run: |
+          set -euo pipefail
+          rm -rf verify_dir
           mkdir -p verify_dir
-          sudo fsck.erofs --extract=verify_dir odm_patched.img
+          sudo /usr/local/bin/fsck.erofs --xattrs --preserve --extract=verify_dir odm_patched.img
           want=$(sha256sum assets/odm_precompiled_sepolicy_patched.bin | cut -d' ' -f1)
           got=$(sudo sha256sum verify_dir/etc/selinux/precompiled_sepolicy | cut -d' ' -f1)
           echo "policy sha256 expected=$want"
@@ -62,7 +96,51 @@ jobs:
             echo "::error::rebuilt ODM does not contain the patched policy"
             exit 1
           fi
-          sudo diff -qr odm_dir verify_dir | head -20 || true
+          # Verify contents, SELinux labels/xattrs, ownership and modes survived
+          # the extract -> mkfs round trip (the patched policy is the only
+          # intended difference; it is checked above).
+          sudo python3 - <<'PY'
+          import hashlib, os, stat, sys
+
+          def snapshot(root):
+              out = {}
+              def walk(path, rel):
+                  with os.scandir(path) as it:
+                      for entry in it:
+                          r = f"{rel}/{entry.name}" if rel else entry.name
+                          full = os.path.join(path, entry.name)
+                          st = os.lstat(full)
+                          attrs = {}
+                          for key in sorted(os.listxattr(full, follow_symlinks=False)):
+                              attrs[key] = os.getxattr(full, key, follow_symlinks=False)
+                          target = digest = None
+                          if stat.S_ISLNK(st.st_mode):
+                              target = os.readlink(full)
+                          elif stat.S_ISREG(st.st_mode):
+                              with open(full, "rb") as fh:
+                                  digest = hashlib.file_digest(fh, "sha256").hexdigest()
+                          out[r] = (stat.S_IFMT(st.st_mode), stat.S_IMODE(st.st_mode),
+                                    st.st_uid, st.st_gid, st.st_size, st.st_rdev,
+                                    target, digest, attrs)
+                          if stat.S_ISDIR(st.st_mode):
+                              walk(full, r)
+              walk(root, "")
+              return out
+
+          a, b = snapshot("odm_dir"), snapshot("verify_dir")
+          # odm_dir already holds the patched policy; everything must match the
+          # re-extracted rebuilt image exactly.
+          if a != b:
+              only_a = sorted(set(a) - set(b))
+              only_b = sorted(set(b) - set(a))
+              changed = sorted(k for k in set(a) & set(b) if a[k] != b[k])
+              print("ODM metadata/xattr/content mismatch", file=sys.stderr)
+              for label, items in (("only in extract", only_a), ("only in rebuilt", only_b), ("changed", changed)):
+                  if items:
+                      print(f"  {label}: {items[:20]}", file=sys.stderr)
+              sys.exit(1)
+          print(f"ODM contents + metadata + xattrs match across {len(a)} entries")
+          PY
           echo "ODM_VERIFY_OK"
       - name: Upload artifact
         uses: actions/upload-artifact@v4

@@ -54,6 +54,24 @@ p.write_text(t, encoding="utf-8")
 
 rej = Path("fs/namespace.c.rej")
 if rej.exists():
+    rej_text = rej.read_text(encoding="utf-8", errors="replace")
+    hunk_headers = [line for line in rej_text.splitlines() if line.startswith("@@")]
+    # Only hunk #1 (the include + extern block at the top of the file) is
+    # expected to fail on this tree. Every other hunk inserts the actual hook
+    # code; if any of those are rejected, hide nothing: leave the .rej in
+    # place and fail so CI's rejects check aborts the build.
+    known_hunk_only = (
+        len(hunk_headers) == 1
+        and "#include <linux/susfs_def.h>" in rej_text
+        and "CL_COPY_MNT_NS" in rej_text
+    )
+    if not known_hunk_only:
+        raise SystemExit(
+            "fix_susfs_namespace: fs/namespace.c.rej contains rejects other than "
+            "the known hunk #1; leaving it in place (build will fail):\n"
+            + "\n".join(rej_text.splitlines()[:40])
+        )
     rej.unlink()
+    print("fix_susfs_namespace: removed fs/namespace.c.rej (known hunk #1 only)")
 
 print("fix_susfs_namespace: hunk #1 insertions applied to fs/namespace.c")

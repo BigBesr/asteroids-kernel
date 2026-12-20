@@ -14,10 +14,10 @@ on:
         default: none
         options: [none, thin]
       ksu_branch:
-        description: "KernelSU-Next ref passed to setup.sh (dev-susfs carries CONFIG_KSU_SUSFS; pin a commit for reproducibility)"
+        description: "KernelSU repo ref (commit/tag/branch) to build against; pin a full commit for reproducibility (pershoot KernelSU-Next dev-susfs carries CONFIG_KSU_SUSFS)"
         default: ca03c0f9b08dbf74694f3f5480bb39c9df3c43f2
       ksu_repo:
-        description: "KernelSU source repository (tiann needs the KernelSU-side SUSFS enable patch)"
+        description: "KernelSU source repository (tiann/KernelSU and forks get the SUSFS KernelSU-side patch automatically)"
         default: https://github.com/pershoot/KernelSU-Next
       make_release:
         description: "Also create a GitHub Release with the zip"
@@ -36,12 +36,14 @@ env:
   # gitiles per-directory archive of exactly the clang Nothing built with.
   CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r487747c.tar.gz
   # --- Root / hiding stack ---------------------------------------------------
-  KSU_REPO: ${{ inputs.ksu_repo }}
   SUSFS_REPO: https://gitlab.com/simonpunk/susfs4ksu
   SUSFS_BRANCH: gki-android14-6.1-dev   # SUSFS is versioned by GKI branch (android14-6.1), not by kernel patch level
   SUSFS_COMMIT: 70a5e44087316611021e9cc355e6c19d5c01a1d2   # pinned 2026-12-18 sync commit (SUSFS v2.4.0)
   BBGUARD_REPO: https://github.com/vc-teahouse/Baseband-guard
+  BBGUARD_COMMIT: 48d9fdea643bcb41d204541400e9d8656b97a54f   # pinned 2026-11-23 main
   ANYKERNEL_REPO: https://github.com/osm0sis/AnyKernel3
+  ANYKERNEL_COMMIT: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1   # pinned 2026-10-27 master
+  MAGISK_VERSION: v31.1   # source of the arm64 busybox/magiskboot/magiskpolicy binaries
 
 jobs:
   build:
@@ -54,7 +56,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison flex libssl-dev make gcc git zip curl \
+            bc bison flex libssl-dev make gcc git zip curl patch file \
             python3 python-is-python3 libelf-dev cpio ccache \
             build-essential zstd lz4 dwarves unzip   # dwarves = pahole, for CONFIG_DEBUG_INFO_BTF
 
@@ -75,22 +77,36 @@ jobs:
           toolchain/clang/bin/clang --version | head -1
 
       # -----------------------------------------------------------------------
-      # KernelSU-Next - official setup script adds KernelSU-Next/
-      # and the drivers/kernelsu symlink, and patches Kconfig/Makefile.
+      # KernelSU - clone the requested repo/ref directly and wire it into
+      # drivers/ ourselves. Upstream kernel/setup.sh is avoided because it
+      # hardcodes its own owner/repo, runs git pull, and hides a failed checkout
+      # behind "|| echo", silently building the default branch instead of the
+      # pinned ref.
       # -----------------------------------------------------------------------
-      - name: Integrate KernelSU-Next
+      - name: Integrate KernelSU
         working-directory: kernel
+        env:
+          KSU_REPO: ${{ inputs.ksu_repo }}
+          KSU_BRANCH: ${{ inputs.ksu_branch }}
         run: |
-          KSU_RAW=$(echo "$KSU_REPO" | sed 's#https://github.com/#https://raw.githubusercontent.com/#')
-          # -f: fail on HTTP errors instead of piping an error page into bash
-          curl -fLSs "$KSU_RAW/${{ inputs.ksu_branch }}/kernel/setup.sh" -o /tmp/ksu-setup.sh
-          head -1 /tmp/ksu-setup.sh | grep -q '^#!' || { echo "::error::setup.sh is not a shell script"; exit 1; }
-          bash /tmp/ksu-setup.sh ${{ inputs.ksu_branch }}
-          echo "KSU_VERSION=$(cd KernelSU-Next && git describe --tags 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
-
-      - name: Apply execmem deny override (selinux_hide)
-        working-directory: kernel
-        run: python3 "$GITHUB_WORKSPACE/scripts/patch_ksu_execmem_deny.py" .
+          set -euo pipefail
+          KSU_DIR=KernelSU
+          git init -q "$KSU_DIR"
+          git -C "$KSU_DIR" remote add origin "$KSU_REPO"
+          # Works for a full commit SHA, tag or branch name.
+          git -C "$KSU_DIR" fetch --depth=1 origin "$KSU_BRANCH"
+          git -C "$KSU_DIR" checkout -q --detach FETCH_HEAD
+          ACTUAL=$(git -C "$KSU_DIR" rev-parse HEAD)
+          if [[ "$KSU_BRANCH" =~ ^[0-9a-f]{40}$ ]] && [ "$ACTUAL" != "$KSU_BRANCH" ]; then
+            echo "::error::KernelSU checkout mismatch: wanted $KSU_BRANCH, got $ACTUAL"
+            exit 1
+          fi
+          test -f "$KSU_DIR/kernel/Kconfig"
+          ln -sfn ../KernelSU/kernel drivers/kernelsu
+          grep -q 'kernelsu' drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/^endmenu$/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          test -f drivers/kernelsu/Kconfig
+          echo "KSU_VERSION=$ACTUAL" >> "$GITHUB_ENV"
 
       # -----------------------------------------------------------------------
       # SUSFS: copy kernel-side files, apply the GKI patch for android14-6.1,
@@ -100,25 +116,29 @@ jobs:
       - name: Apply SUSFS
         working-directory: kernel
         run: |
+          set -euo pipefail
           git clone -b "$SUSFS_BRANCH" "$SUSFS_REPO" ../susfs4ksu
           git -C ../susfs4ksu checkout "$SUSFS_COMMIT"
           cp ../susfs4ksu/kernel_patches/fs/* fs/
           cp ../susfs4ksu/kernel_patches/include/linux/* include/linux/
-          # KernelSU-side SUSFS enablement (tiann only): adds the CONFIG_KSU_SUSFS*
-          # symbols and replaces sucompat (per susfs4ksu README, patch instruction steps 3+7).
-          # Must run after the KernelSU integration step above. KernelSU-Next
-          # carries its own SUSFS support, so the kernel-side patch is enough there.
-          if echo "$KSU_REPO" | grep -q 'tiann/KernelSU'; then
-            cp ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch KernelSU/
-            (cd KernelSU && patch -p1 < 10_enable_susfs_for_ksu.patch)
+          # KernelSU-side SUSFS enablement: adds the CONFIG_KSU_SUSFS* symbols
+          # and replaces sucompat (per susfs4ksu README, patch instruction steps
+          # 3+7). KernelSU-Next (pershoot dev-susfs) already carries SUSFS
+          # support in its own kernel/Kconfig, so the kernel-side patch is enough
+          # there; vanilla KernelSU / forks (e.g. tiann) need this patch.
+          test -f KernelSU/kernel/Kconfig
+          if ! grep -q 'config KSU_SUSFS' KernelSU/kernel/Kconfig; then
+            echo "KernelSU tree has no built-in SUSFS support; applying the susfs4ksu KernelSU patch"
+            patch -d KernelSU -p1 --forward --batch < ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch
           fi
           PATCH=../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch
-          if ! patch -p1 --forward < "$PATCH"; then
+          if ! patch -p1 --forward --batch < "$PATCH"; then
             echo "::warning::SUSFS patch returned non-zero (hunk #1 is fixed below; .rej check is authoritative)"
           fi
           # sm7635/c/mr dropped <trace/hooks/blk.h> from fs/namespace.c, which
-          # breaks SUSFS hunk #1 context. Apply its two insertions manually;
-          # the script also removes fs/namespace.c.rej when present.
+          # breaks SUSFS hunk #1 context. Apply its two insertions manually; the
+          # script only clears fs/namespace.c.rej if that known hunk is the only
+          # reject in it.
           python3 "$GITHUB_WORKSPACE/scripts/fix_susfs_namespace.py"
           # android14+ GKI: the protected-exports lists make vendor modules
           # (WiFi) refuse to load against a SUSFS-patched kernel.
@@ -132,24 +152,54 @@ jobs:
           fi
           test -f fs/susfs.c || { echo "::error::fs/susfs.c missing after SUSFS copy"; exit 1; }
 
+      - name: Apply execmem deny override (selinux_hide)
+        working-directory: kernel
+        run: python3 "$GITHUB_WORKSPACE/scripts/patch_ksu_execmem_deny.py" .
+
       # -----------------------------------------------------------------------
-      # Baseband-guard (LSM). Its setup.sh drops security/baseband_guard/ into
-      # the tree and wires it into the Kconfig/Makefile.
-      # TODO verify: confirm the script path/name and the resulting Kconfig sym.
+      # Baseband-guard (LSM). Upstream setup.sh is avoided: it clones a second,
+      # unpinned copy into kernel/Baseband-guard, appends its Makefile line
+      # non-idempotently (checks for a string that never appears), and then
+      # aborts on Ubuntu's mawk because show_config_lsm_notice uses gawk-only
+      # match(..., array). Replicate only its modern-LSM wiring here, pinned.
       # -----------------------------------------------------------------------
       - name: Integrate Baseband-guard
         working-directory: kernel
         run: |
-          git clone --depth=1 "$BBGUARD_REPO" ../Baseband-guard
-          if [ -f ../Baseband-guard/setup.sh ]; then
-            bash ../Baseband-guard/setup.sh || echo "::warning::Baseband-guard setup.sh failed (TODO)"
-          else
-            echo "::warning::Baseband-guard setup.sh not found - integrate manually (TODO)"
+          set -euo pipefail
+          git clone -q "$BBGUARD_REPO" Baseband-guard
+          git -C Baseband-guard checkout -q "$BBGUARD_COMMIT"
+          ACTUAL=$(git -C Baseband-guard rev-parse HEAD)
+          if [ "$ACTUAL" != "$BBGUARD_COMMIT" ]; then
+            echo "::error::Baseband-guard checkout mismatch: wanted $BBGUARD_COMMIT, got $ACTUAL"
+            exit 1
           fi
+          ln -sfn ../Baseband-guard security/baseband-guard
+          grep -q 'baseband-guard' security/Makefile || printf '\nobj-$(CONFIG_BBG) += baseband-guard/\n' >> security/Makefile
+          if ! grep -q 'security/baseband-guard/Kconfig' security/Kconfig; then
+            # Insert before the last endmenu (same as setup.sh, minus gawk-isms).
+            awk '
+              { line[NR] = $0 }
+              END {
+                last = 0
+                for (i = 1; i <= NR; i++) if (line[i] ~ /^endmenu[[:space:]]*$/) last = i
+                for (i = 1; i <= NR; i++) {
+                  if (i == last) print "source \"security/baseband-guard/Kconfig\""
+                  print line[i]
+                }
+              }
+            ' security/Kconfig > security/Kconfig.tmp
+            mv security/Kconfig.tmp security/Kconfig
+          fi
+          test -f security/baseband-guard/Kconfig
+          grep -n 'baseband-guard' security/Makefile security/Kconfig
 
       - name: Build defconfig (gki + pitti + add-ons)
         working-directory: kernel
+        env:
+          INPUT_LTO: ${{ inputs.lto }}
         run: |
+          set -euo pipefail
           mkdir -p out   # merge_config.sh -O requires the output dir to exist
           # PURE gki_defconfig — do NOT merge vendor/pitti_GKI.config. That
           # fragment bakes Qualcomm vendor drivers into the Image; the stock boot
@@ -163,9 +213,10 @@ jobs:
           # LTO must match the stock kernel (LTO_NONE) so the reused stock
           # vendor_dlkm modules stay CFI/ABI-compatible; thin only if you also
           # rebuild the vendor modules. See configs/nothing_asteroids_addons.config.
-          case "${{ inputs.lto }}" in
+          case "$INPUT_LTO" in
             none) ./scripts/config --file out/.config -d LTO_CLANG_THIN -d LTO_CLANG_FULL -e LTO_NONE ;;
             thin) ./scripts/config --file out/.config -e LTO_CLANG_THIN -d LTO_CLANG_FULL -d LTO_NONE ;;
+            *) echo "::error::unsupported lto input: $INPUT_LTO"; exit 1 ;;
           esac
           # Stock release has no -g<sha> suffix; CONFIG_LOCALVERSION_AUTO appends
           # one from the kernel git checkout and changes the vermagic.
@@ -175,13 +226,16 @@ jobs:
           # this, so append it here (after olddefconfig fills in the base list).
           make O=out ARCH=arm64 LLVM=1 olddefconfig
           CUR_LSM=$(sed -n 's/^CONFIG_LSM="\(.*\)"$/\1/p' out/.config)
-          if [ -n "$CUR_LSM" ] && ! echo "$CUR_LSM" | grep -qw baseband_guard; then
+          if [ -z "$CUR_LSM" ]; then
+            echo "::error::CONFIG_LSM is empty after olddefconfig - cannot register baseband_guard"
+            exit 1
+          fi
+          if ! echo "$CUR_LSM" | grep -qw baseband_guard; then
             ./scripts/config --file out/.config --set-str LSM "${CUR_LSM},baseband_guard"
-          elif [ -z "$CUR_LSM" ]; then
-            echo "::warning::CONFIG_LSM empty - baseband_guard not appended (TODO verify)"
           fi
           make O=out ARCH=arm64 LLVM=1 olddefconfig
           echo "CONFIG_LSM => $(sed -n 's/^CONFIG_LSM=//p' out/.config)"
+          grep -q '^CONFIG_LSM=".*baseband_guard' out/.config || { echo "::error::baseband_guard missing from CONFIG_LSM"; exit 1; }
           grep -E "CONFIG_KSU|CONFIG_KSU_SUSFS|CONFIG_BBG|CONFIG_TCP_CONG_BBR|CONFIG_LTO_CLANG" out/.config || true
           grep -qx "CONFIG_KSU=y" out/.config || { echo "::error::CONFIG_KSU=y missing - KernelSU integration failed"; exit 1; }
           grep -qx "CONFIG_KSU_SUSFS=y" out/.config || { echo "::error::CONFIG_KSU_SUSFS=y missing - SUSFS patch/integration failed"; exit 1; }
@@ -206,18 +260,31 @@ jobs:
       # -----------------------------------------------------------------------
       - name: Package AnyKernel3 zip
         run: |
-          git clone --depth=1 "$ANYKERNEL_REPO" ak3
+          set -euo pipefail
+          # Pin AnyKernel3 to a known-good commit (shallow fetch by SHA).
+          git init -q ak3
+          git -C ak3 remote add origin "$ANYKERNEL_REPO"
+          git -C ak3 fetch --depth=1 origin "$ANYKERNEL_COMMIT"
+          git -C ak3 checkout -q --detach FETCH_HEAD
+          test "$(git -C ak3 rev-parse HEAD)" = "$ANYKERNEL_COMMIT"
           # AnyKernel3 ships 32-bit ARM tools; the 3a (SM7635, Android 17) has
           # no 32-bit userspace, so busybox/magiskboot abort ("busybox setup
-          # failed"). Swap in the official arm64 binaries from Magisk (run on every
-          # modern arm64 device regardless of 32-bit support).
-          MAGISK_URL=$(curl -fsSL https://api.github.com/repos/topjohnwu/Magisk/releases/latest | grep -o 'https://[^"]*\.apk' | head -1)
+          # failed"). Swap in the official arm64 binaries from the pinned Magisk
+          # release (run on every modern arm64 device regardless of 32-bit support).
+          MAGISK_URL="https://github.com/topjohnwu/Magisk/releases/download/${MAGISK_VERSION}/Magisk-${MAGISK_VERSION}.apk"
           curl -fLSs "$MAGISK_URL" -o magisk.apk
           unzip -o -q magisk.apk 'lib/arm64-v8a/*' -d magisk_x
-          cp magisk_x/lib/arm64-v8a/libmagiskboot.so   ak3/tools/magiskboot
-          cp magisk_x/lib/arm64-v8a/libbusybox.so      ak3/tools/busybox
-          cp magisk_x/lib/arm64-v8a/libmagiskpolicy.so ak3/tools/magiskpolicy 2>/dev/null || true
-          chmod +x ak3/tools/magiskboot ak3/tools/busybox ak3/tools/magiskpolicy
+          for pair in magiskboot:libmagiskboot.so busybox:libbusybox.so magiskpolicy:libmagiskpolicy.so; do
+            name=${pair%%:*}
+            lib=${pair##*:}
+            cp "magisk_x/lib/arm64-v8a/$lib" "ak3/tools/$name"
+            chmod +x "ak3/tools/$name"
+            if ! file "ak3/tools/$name" | grep -q 'ARM aarch64'; then
+              echo "::error::ak3/tools/$name is not an arm64 binary"
+              file "ak3/tools/$name"
+              exit 1
+            fi
+          done
           file ak3/tools/busybox
           rm -f ak3/anykernel.sh
           cp anykernel3/anykernel.sh ak3/anykernel.sh
