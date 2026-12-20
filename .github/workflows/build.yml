@@ -145,7 +145,7 @@ jobs:
           rm -f android/abi_gki_protected_exports_aarch64 android/abi_gki_protected_exports_x86_64
           # Fail loudly on any remaining rejects: a half-applied SUSFS patch
           # builds a kernel that reports SUSFS but hooks nothing.
-          if find . -name '*.rej' | grep -q .; then
+          if [ -n "$(find . -name '*.rej' -print -quit)" ]; then
             echo "::error::SUSFS patch rejects:"
             find . -name '*.rej' | head -20
             exit 1

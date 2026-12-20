@@ -29,7 +29,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
-            autoconf automake libtool pkg-config liblz4-dev zlib1g-dev make gcc curl
+            autoconf automake libtool pkg-config liblz4-dev zlib1g-dev uuid-dev make gcc curl
           curl -fLSs "https://github.com/erofs/erofs-utils/archive/${EROFS_UTILS_COMMIT}.tar.gz" -o erofs-utils.tar.gz
           mkdir -p erofs-utils-src
           tar -xzf erofs-utils.tar.gz -C erofs-utils-src --strip-components=1
@@ -46,7 +46,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          if ! [[ "$TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          if ! [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
             echo "::error::invalid release tag input"
             exit 1
           fi

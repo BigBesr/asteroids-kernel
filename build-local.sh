@@ -47,6 +47,7 @@ clang --version | head -1
 # --- kernel + integrations (only on first run) -------------------------------
 K="$W/kernel"
 if [ ! -d "$K" ]; then
+  rm -f "$W/.integrated"
   git clone --depth=1 -b "$KERNEL_BRANCH" "$KERNEL_REPO" "$K"
 elif [ ! -f "$W/.integrated" ]; then
   echo "ERROR: $K exists but a previous integration did not finish." >&2
@@ -97,7 +98,7 @@ if [ ! -f "$W/.integrated" ]; then
     # Protected-exports lists make stock vendor modules (WiFi) refuse to load.
     rm -f android/abi_gki_protected_exports_aarch64 android/abi_gki_protected_exports_x86_64
     # A half-applied SUSFS patch builds a kernel that reports SUSFS but hooks nothing.
-    if find . -name '*.rej' | grep -q .; then
+    if [ -n "$(find . -name '*.rej' -print -quit)" ]; then
       echo "ERROR: SUSFS patch rejects:"
       find . -name '*.rej' | head -20
       exit 1
@@ -135,7 +136,10 @@ if [ ! -f "$W/.integrated" ]; then
   if [ "${KSU:-1}" = 1 ]; then
     python3 "$ROOT/scripts/patch_ksu_execmem_deny.py" "$K"
   fi
-  echo "KSU=${KSU:-1} SUSFS=${SUSFS:-1} BBG=${BBG:-1}" > "$W/.integrated"
+  {
+    echo "KSU=${KSU:-1} SUSFS=${SUSFS:-1} BBG=${BBG:-1}"
+    echo "PINS KSU_REPO=$KSU_REPO KSU_BRANCH=$KSU_BRANCH SUSFS_COMMIT=$SUSFS_COMMIT BBG_COMMIT=$BBGUARD_COMMIT"
+  } > "$W/.integrated"
 fi
 cd "$K"
 
@@ -148,6 +152,10 @@ if [ "${SUSFS:-1}" = 1 ] && ! grep -q 'SUSFS=1' "$W/.integrated"; then
 fi
 if [ "${BBG:-1}" = 1 ] && ! grep -q 'BBG=1' "$W/.integrated"; then
   echo "ERROR: cached tree was integrated with BBG=0; re-run with CLEAN=1" >&2; exit 1
+fi
+PINS="PINS KSU_REPO=$KSU_REPO KSU_BRANCH=$KSU_BRANCH SUSFS_COMMIT=$SUSFS_COMMIT BBG_COMMIT=$BBGUARD_COMMIT"
+if ! grep -qxF "$PINS" "$W/.integrated"; then
+  echo "ERROR: cached tree was integrated with different pins; re-run with CLEAN=1" >&2; exit 1
 fi
 
 # --- defconfig ---------------------------------------------------------------
