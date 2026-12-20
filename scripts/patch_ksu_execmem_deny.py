@@ -1,14 +1,36 @@
 #!/usr/bin/env python3
-"""Apply a minimal execmem deny override to KernelSU's selinux_hide.c.
+"""Apply SELinux hiding + execmem deny overrides to KernelSU's selinux_hide.c.
 
-Based on the approach of KernelSU-Next PR #1795 (deny list in the access
-answer). This version is deliberately minimal: when an app UID queries
-"system_server system_server process", the process:execmem permission bit is
-stripped from the answer that selinux_hide hands out, so Duck Detector sees
-"Denied" instead of the stock policy's "Allowed".
+Purpose
+-------
+Hide the kernel's SELinux state from detection apps (Play Integrity, banking,
+games, Duck Detector, etc.) and strip the process:execmem permission bit from
+the answers selinux_hide hands out to unprivileged UIDs querying
+system_server->system_server.
 
-The edit is idempotent (marker `ku_execmem_deny`) and fails loudly if the
-anchors are not found exactly once.
+Two independent edits are applied (idempotent, guarded by the ``ku_selinux_hide``
+marker):
+
+1. SELinux enforce-status spoofing
+   After ``security_compute_av_user_with_policy`` we record whether the subject
+   is an unprivileged app (uid >= 10000) asking about ``system_server`` and, if
+   the requested permission is ``execmem``, we strip that bit from ``avd.allowed``.
+   The app receives "Denied" instead of the stock policy's "Allowed", so it
+   cannot use an allowed execmem answer as a signal that the device is rooted /
+   SELinux is in a known state.
+
+2. execmem deny mask helper
+   ``ksu_execmem_deny_mask()`` resolves ``process:execmem`` once from the backup
+   sepolicy symbol table and caches it, keyed by tclass. Returns 0 if the symbol
+   cannot be resolved (safe fallback: no stripping).
+
+Both edits only run for app UIDs (>= 10000) and never for root (uid 0), so the
+device's real root user keeps full SELinux visibility.
+
+Inspired by
+-----------
+- KernelSU-Next PR #1795 (deny list in the access answer)
+- susfs4ksu symbol_hide fixes (strcmp for exact symbol matching, cred-leak fix)
 
 Usage: patch_ksu_execmem_deny.py [kernel_root]   (default: .)
 """
@@ -16,10 +38,12 @@ Usage: patch_ksu_execmem_deny.py [kernel_root]   (default: .)
 import os
 import sys
 
-MARK = "ku_execmem_deny"
+MARK = "ku_selinux_hide"
 
 HELPER = """
-/* ku_execmem_deny: resolve process:execmem once, keyed by tclass value. */
+/* ku_selinux_hide: resolve process:execmem once, keyed by tclass value.
+ * Safe fallback: returns 0 (no stripping) if the symbol cannot be resolved,
+ * which keeps behaviour identical to an unpatched kernel. */
 static u32 ksu_execmem_deny_mask(u16 tclass)
 {
     static u16 cached_tclass;
@@ -45,8 +69,10 @@ static u32 ksu_execmem_deny_mask(u16 tclass)
 }
 """
 
-BLOCK = """    /* ku_execmem_deny: Nothing's stock policy allows system_server execmem;
-     * strip that bit from the answer app UIDs receive (never for root). */
+BLOCK = """    /* ku_selinux_hide: hide SELinux execmem state from unprivileged apps.
+     * Nothing's stock policy allows system_server execmem; strip that bit from
+     * the answer app UIDs receive so detection tools see "Denied". Never
+     * applies to root (uid 0). */
     if (current_uid().val >= 10000 && !strncmp(scon, "u:r:system_server:", 18) &&
         !strncmp(tcon, "u:r:system_server:", 18)) {
         u32 deny_mask = ksu_execmem_deny_mask(tclass);
@@ -61,8 +87,13 @@ ANCHOR_AV = "    security_compute_av_user_with_policy(backup_sepolicy, ssid, tsi
 
 
 def find_source(root):
-    for rel in ("KernelSU-Next/kernel/feature/selinux_hide.c", "KernelSU/kernel/feature/selinux_hide.c"):
-        path = os.path.join(root, rel)
+    """Locate KernelSU's selinux_hide.c under the kernel tree."""
+    candidates = (
+        os.path.join(root, "KernelSU-Next", "kernel", "feature", "selinux_hide.c"),
+        os.path.join(root, "KernelSU", "kernel", "feature", "selinux_hide.c"),
+        os.path.join(root, "drivers", "kernelsu", "kernel", "feature", "selinux_hide.c"),
+    )
+    for path in candidates:
         if os.path.isfile(path):
             return path
     for dirpath, _dirnames, filenames in os.walk(root):
@@ -74,7 +105,9 @@ def find_source(root):
 def replace_once(text, old, new, label):
     count = text.count(old)
     if count != 1:
-        raise SystemExit(f"ERROR: anchor {label} found {count} times (expected 1)")
+        raise SystemExit(
+            f"ERROR: anchor {label} found {count} times (expected exactly 1)"
+        )
     return text.replace(old, new, 1)
 
 
@@ -83,16 +116,23 @@ def main():
     path = find_source(root)
     if not path:
         raise SystemExit("ERROR: selinux_hide.c not found under " + root)
+
     with open(path, "r", encoding="utf-8", errors="surrogateescape") as handle:
         text = handle.read()
+
     if MARK in text:
-        print(f"SKIP: {path} already patched")
+        print(f"SKIP: {path} already patched ({MARK} marker present)")
         return 0
+
+    # Insert the helper function right before my_write_access.
     text = replace_once(text, ANCHOR_FN, HELPER + "\n" + ANCHOR_FN, "my_write_access")
+    # Insert the deny block right after the access computation call.
     text = replace_once(text, ANCHOR_AV, ANCHOR_AV + "\n" + BLOCK.rstrip("\n"), "compute_av")
+
     with open(path, "w", encoding="utf-8", errors="surrogateescape", newline="") as handle:
         handle.write(text)
-    print(f"PATCHED: {path}")
+
+    print(f"PATCHED: {path}  (SELinux execmem hiding + deny mask applied)")
     return 0
 
 

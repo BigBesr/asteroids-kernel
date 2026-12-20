@@ -20,7 +20,13 @@ tree is vendored here, only the build pipeline and device packaging.
 - **KernelSU-Next** (pershoot `dev-susfs`, pinned `ca03c0f9`) — kernel-level root with
   `CONFIG_KSU_SUSFS` integration.
 - **SUSFS** (susfs4ksu, branch `gki-android14-6.1-dev`, pinned `70a5e440`, v2.4.0) — hide root
-  from Play Integrity / banking / games.
+  from Play Integrity / banking / games. **Already at the latest commit on the branch**
+  (`70a5e440`, 2026-12-18), which includes the symbol_hide `strcmp` exact-match fix,
+  the sucompat cred-leak fix, and upstream KernelSU syncs.
+- **SELinux hiding** (`scripts/patch_ksu_execmem_deny.py`, KernelSU-Next PR #1795 approach) —
+  strips `process:execmem` from the access answer `selinux_hide` gives to unprivileged app UIDs
+  querying `system_server -> system_server`, so detection tools see "Denied" and cannot use an
+  allowed execmem answer as a root/SELinux signal. Root (uid 0) always keeps real SELinux visibility.
 - **Baseband-guard** (vc-teahouse, pinned `48d9fdea`) — lightweight LSM blocking writes to critical partitions/nodes.
 - **BBR** congestion control + `fq` qdisc (network tweaks).
 - `TMPFS_XATTR` / `TMPFS_POSIX_ACL` (Mountify support).
@@ -38,6 +44,25 @@ tree is vendored here, only the build pipeline and device packaging.
 | Version | **6.1.172** (`android14-6.1-keystone-qcom-release.6.1.172+`, NOS 5 Asteroids) |
 | Config | **pure `gki_defconfig`** (+ our add-on fragment). The flashable `boot` Image is generic GKI; `vendor/pitti_GKI.config` is for the vendor-module build and must NOT be merged in — doing so bakes Qualcomm drivers into the Image that conflict with the stock `vendor_dlkm` modules and bootloops. |
 | Toolchain | AOSP clang `r487747c`, `LLVM=1` (matches `build.config.constants`) |
+
+## SELinux & root hiding — how it works
+
+| Goal | Mechanism | Where |
+|------|-----------|-------|
+| Hide **root** (KernelSU) from apps | **SUSFS** (susfs4ksu) hides the KSU device, su binary, and KSU symbols from app visibility; `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS` removes KSU symbols from `/proc/kallsyms`. | `configs/nothing_asteroids_addons.config`, SUSFS patch |
+| Hide **SELinux execmem state** | `selinux_hide` intercepts `security_compute_av_user_with_policy`. When an app UID (>= 10000) asks `system_server -> system_server:process:execmem`, the `execmem` bit is stripped from the answer, so the app sees "Denied". | `scripts/patch_ksu_execmem_deny.py` |
+| Keep **real root SELinux visibility** | The deny block only applies to `current_uid().val >= 10000`; uid 0 (root) is never affected. | `scripts/patch_ksu_execmem_deny.py` |
+| Block `system_server` execmem in ODM policy | Precompiled sepolicy on `/odm` is patched to deny `system_server system_server process execmem`, then the ODM EROFS image is rebuilt with xattrs preserved. | `.github/workflows/odm-rebuild.yml` |
+
+### Verifying the hide works
+After flashing and booting:
+1. Install **KernelSU-Next Manager** matching the KSU-Next build; confirm root is granted.
+2. Install **SUSFS** via a module (as needed) and enable root hiding for target apps.
+3. Run **Duck Detector** / Play Integrity API check - the `execmem` answer for `system_server` should now report **Denied**.
+   *Expected behaviour only: on-device verification is still pending. On some KernelSU builds the
+   selinuxfs access hook is not reached (the answer can come from a cached AVC entry), so treat a
+   remaining "Allowed" as an unverified case, not as proof that the patch is missing.*
+4. Confirm root itself still works: `su` / a root checker app should report root as available (SELinux hiding does not disable root).
 
 ## Build
 
@@ -110,8 +135,10 @@ the fork fixes exactly that.
 - **On-device validation** — a green CI run only proves the tree builds. Boot, root and
   SUSFS behaviour are not tested on hardware by CI; back up `boot` and verify with
   `fastboot boot` before flashing.
-- **SUSFS pin** — `70a5e440` is a dev-branch sync commit; if SUSFS misbehaves, bisect
-  against the previous pinned commit in `build.yml`.
+- **SUSFS pin** — `70a5e440` is already the latest commit on `gki-android14-6.1-dev` (2026-12-18,
+  SUSFS v2.4.0). If SUSFS misbehaves, bisect against the previous pinned commit in `build.yml`;
+  to advance the pin, update `SUSFS_COMMIT` in both `build.yml` and `build-local.sh` and re-run
+  the SUSFS apply step (hunk #1 for `fs/namespace.c` is handled by `scripts/fix_susfs_namespace.py`).
 - **BBRv3** — only BBRv1 (`CONFIG_TCP_CONG_BBR`) is a Kconfig option in `android14-6.1`.
   BBRv3 requires patching `net/ipv4/tcp_bbr.c` — not included.
 - **Droidspaces-OSS** — evaluated as optional; not integrated.
