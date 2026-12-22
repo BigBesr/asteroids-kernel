@@ -1,7 +1,7 @@
 name: Build Kernel (Nothing 3a Pro / asteroids)
 
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 # Manual trigger only. Produces a flashable AnyKernel3 zip as an artifact.
@@ -28,12 +28,14 @@ env:
   # --- Target kernel ---------------------------------------------------------
   KERNEL_REPO: https://github.com/NothingOSS/android_kernel_msm-6.1_nothing_sm7635
   KERNEL_BRANCH: sm7635/c/mr          # NOS 5 asteroids, kernel 6.1.172 (Android 17)
+  EXPECTED_KERNEL_VER: "6.1.172"
   DEVICE: asteroids
   QCOM_TARGET: pitti                  # SM7635 platform codename (define_pitti in BUILD.bazel)
   # NB: vendor/pitti_GKI.config is intentionally NOT merged — see defconfig step.
   # --- Toolchain (matches build.config.constants of the branch) --------------
   CLANG_VERSION: r487747c
   # gitiles per-directory archive of exactly the clang Nothing built with.
+  # NOTE: android14-release is a moving branch ref; verify clang --version below.
   CLANG_URL: https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android14-release/clang-r487747c.tar.gz
   # --- Root / hiding stack ---------------------------------------------------
   SUSFS_REPO: https://gitlab.com/simonpunk/susfs4ksu
@@ -44,16 +46,20 @@ env:
   ANYKERNEL_REPO: https://github.com/osm0sis/AnyKernel3
   ANYKERNEL_COMMIT: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1   # pinned 2026-10-27 master
   MAGISK_VERSION: v31.1   # source of the arm64 busybox/magiskboot/magiskpolicy binaries
+  MAGISK_SHA256: 89cefac0a318afa39fb3880c45c87b036c05bc1ebf02a7a715b7f8d7c26ac6e7
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      zip_name: ${{ steps.pack.outputs.zip_name }}
     steps:
       - name: Checkout this repo (anykernel.sh + config fragment)
         uses: actions/checkout@v4
 
       - name: Install build dependencies
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             bc bison flex libssl-dev make gcc git zip curl patch file \
@@ -62,13 +68,18 @@ jobs:
 
       - name: Clone kernel source
         run: |
+          set -euo pipefail
           git clone --depth=1 -b "$KERNEL_BRANCH" "$KERNEL_REPO" kernel
           cd kernel
-          echo "Kernel version:"
-          make kernelversion || head -5 Makefile
+          KVER=$(make -s kernelversion)
+          echo "Kernel version: $KVER"
+          if [ "$KVER" != "$EXPECTED_KERNEL_VER" ]; then
+            echo "::warning::Kernel version is $KVER (expected $EXPECTED_KERNEL_VER); check hardcoded LOCALVERSION"
+          fi
 
       - name: Fetch prebuilt AOSP clang ($CLANG_VERSION)
         run: |
+          set -euo pipefail
           mkdir -p toolchain/clang
           curl -fLSs "$CLANG_URL" -o clang.tar.gz   # -f: fail on HTTP error instead of saving the error page
           file clang.tar.gz | grep -q gzip || { echo "::error::CLANG_URL did not return a gzip (check the ref)"; exit 1; }
@@ -119,6 +130,11 @@ jobs:
           set -euo pipefail
           git clone -b "$SUSFS_BRANCH" "$SUSFS_REPO" ../susfs4ksu
           git -C ../susfs4ksu checkout "$SUSFS_COMMIT"
+          ACTUAL=$(git -C ../susfs4ksu rev-parse HEAD)
+          if [ "$ACTUAL" != "$SUSFS_COMMIT" ]; then
+            echo "::error::SUSFS checkout mismatch: wanted $SUSFS_COMMIT, got $ACTUAL"
+            exit 1
+          fi
           cp ../susfs4ksu/kernel_patches/fs/* fs/
           cp ../susfs4ksu/kernel_patches/include/linux/* include/linux/
           # KernelSU-side SUSFS enablement: adds the CONFIG_KSU_SUSFS* symbols
@@ -152,7 +168,7 @@ jobs:
           fi
           test -f fs/susfs.c || { echo "::error::fs/susfs.c missing after SUSFS copy"; exit 1; }
 
-      - name: Apply execmem deny override (selinux_hide)
+      - name: Apply execmem deny override (susfs_sel_write_access)
         working-directory: kernel
         run: python3 "$GITHUB_WORKSPACE/scripts/patch_ksu_execmem_deny.py" .
 
@@ -244,6 +260,7 @@ jobs:
       - name: Build Image
         working-directory: kernel
         run: |
+          set -euo pipefail
           # Match the stock uname suffix exactly so stock vendor modules accept
           # this kernel (vermagic). Strip the -dirty tag from our patches too.
           sed -i "s/printf '%s' -dirty/printf '%s' ''/" scripts/setlocalversion
@@ -252,13 +269,14 @@ jobs:
           python3 "$GITHUB_WORKSPACE/scripts/fix_libbpf.py"
           make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 WERROR=0 \
             LOCALVERSION="-android14-11-g4538f521463f-ab16467005" \
-            CROSS_COMPILE=aarch64-linux-gnu- Image
+            Image
           ls -lh out/arch/arm64/boot/
 
       # -----------------------------------------------------------------------
       # Package with AnyKernel3 (GKI: flash Image into boot partition).
       # -----------------------------------------------------------------------
       - name: Package AnyKernel3 zip
+        id: pack
         run: |
           set -euo pipefail
           # Pin AnyKernel3 to a known-good commit (shallow fetch by SHA).
@@ -273,6 +291,7 @@ jobs:
           # release (run on every modern arm64 device regardless of 32-bit support).
           MAGISK_URL="https://github.com/topjohnwu/Magisk/releases/download/${MAGISK_VERSION}/Magisk-${MAGISK_VERSION}.apk"
           curl -fLSs "$MAGISK_URL" -o magisk.apk
+          echo "${MAGISK_SHA256}  magisk.apk" | sha256sum -c -
           unzip -o -q magisk.apk 'lib/arm64-v8a/*' -d magisk_x
           for pair in magiskboot:libmagiskboot.so busybox:libbusybox.so magiskpolicy:libmagiskpolicy.so; do
             name=${pair%%:*}
@@ -292,7 +311,8 @@ jobs:
           rm -rf ak3/.git ak3/.github
           NAME="Nothing3aPro-asteroids-KernelSU-SUSFS-$(date +%Y%m%d-%H%M)"
           echo "ZIP_NAME=$NAME" >> "$GITHUB_ENV"
-          (cd ak3 && zip -r9 "../${NAME}.zip" . -x '*.git*')
+          echo "zip_name=$NAME" >> "$GITHUB_OUTPUT"
+          (cd ak3 && zip -qr9 "../${NAME}.zip" . -x '*.git*')
           ls -lh "${NAME}.zip"
 
       - name: Upload artifact
@@ -301,12 +321,23 @@ jobs:
           name: ${{ env.ZIP_NAME }}
           path: ${{ env.ZIP_NAME }}.zip
 
+  release:
+    needs: build
+    if: ${{ inputs.make_release }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.zip_name }}
+
       - name: Create Release
-        if: ${{ inputs.make_release }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ env.ZIP_NAME }}
-          files: ${{ env.ZIP_NAME }}.zip
+          tag_name: ${{ needs.build.outputs.zip_name }}
+          files: ${{ needs.build.outputs.zip_name }}.zip
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -24,9 +24,11 @@ tree is vendored here, only the build pipeline and device packaging.
   (`70a5e440`, 2026-12-18), which includes the symbol_hide `strcmp` exact-match fix,
   the sucompat cred-leak fix, and upstream KernelSU syncs.
 - **SELinux hiding** (`scripts/patch_ksu_execmem_deny.py`, KernelSU-Next PR #1795 approach) —
-  strips `process:execmem` from the access answer `selinux_hide` gives to unprivileged app UIDs
-  querying `system_server -> system_server`, so detection tools see "Denied" and cannot use an
-  allowed execmem answer as a root/SELinux signal. Root (uid 0) always keeps real SELinux visibility.
+  strips `process:execmem` from the access answer given to unprivileged app UIDs querying
+  `system_server -> system_server`, so detection tools see "Denied" and cannot use an
+  allowed execmem answer as a root/SELinux signal. Patches the active
+  `susfs_sel_write_access()` hook in `security/selinux/selinuxfs.c` when SUSFS is applied
+  (falling back to `selinux_hide.c` on non-SUSFS builds). Root (uid 0) always keeps real SELinux visibility.
 - **Baseband-guard** (vc-teahouse, pinned `48d9fdea`) — lightweight LSM blocking writes to critical partitions/nodes.
 - **BBR** congestion control + `fq` qdisc (network tweaks).
 - `TMPFS_XATTR` / `TMPFS_POSIX_ACL` (Mountify support).
@@ -50,7 +52,7 @@ tree is vendored here, only the build pipeline and device packaging.
 | Goal | Mechanism | Where |
 |------|-----------|-------|
 | Hide **root** (KernelSU) from apps | **SUSFS** (susfs4ksu) hides the KSU device, su binary, and KSU symbols from app visibility; `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS` removes KSU symbols from `/proc/kallsyms`. | `configs/nothing_asteroids_addons.config`, SUSFS patch |
-| Hide **SELinux execmem state** | `selinux_hide` intercepts `security_compute_av_user_with_policy`. When an app UID (>= 10000) asks `system_server -> system_server:process:execmem`, the `execmem` bit is stripped from the answer, so the app sees "Denied". | `scripts/patch_ksu_execmem_deny.py` |
+| Hide **SELinux execmem state** | With `CONFIG_KSU_SUSFS=y`, KernelSU-Next skips hooking `selinux_write_op[SEL_ACCESS]` and SUSFS routes access queries to `susfs_sel_write_access()` in `security/selinux/selinuxfs.c`. The patch intercepts `susfs_sel_write_access()` (or `my_write_access()` on non-SUSFS builds) and strips the `process:execmem` bit when an app UID (>= 10000) asks `system_server -> system_server`. | `scripts/patch_ksu_execmem_deny.py` |
 | Keep **real root SELinux visibility** | The deny block only applies to `current_uid().val >= 10000`; uid 0 (root) is never affected. | `scripts/patch_ksu_execmem_deny.py` |
 | Block `system_server` execmem in ODM policy | Precompiled sepolicy on `/odm` is patched to deny `system_server system_server process execmem`, then the ODM EROFS image is rebuilt with xattrs preserved. | `.github/workflows/odm-rebuild.yml` |
 
@@ -58,10 +60,9 @@ tree is vendored here, only the build pipeline and device packaging.
 After flashing and booting:
 1. Install **KernelSU-Next Manager** matching the KSU-Next build; confirm root is granted.
 2. Install **SUSFS** via a module (as needed) and enable root hiding for target apps.
-3. Run **Duck Detector** / Play Integrity API check - the `execmem` answer for `system_server` should now report **Denied**.
-   *Expected behaviour only: on-device verification is still pending. On some KernelSU builds the
-   selinuxfs access hook is not reached (the answer can come from a cached AVC entry), so treat a
-   remaining "Allowed" as an unverified case, not as proof that the patch is missing.*
+3. Run **Duck Detector** / Play Integrity API check - the `execmem` answer for `system_server` should now report **Denied** (when `selinux_hide` is enabled in KernelSU-Next Manager, so `ksu_selinux_hide_running` is active).
+   *Expected behaviour only: on-device verification is still pending. Previously, the patch targeted
+   `my_write_access()` in `selinux_hide.c`, which is never hooked when `CONFIG_KSU_SUSFS=y`.*
 4. Confirm root itself still works: `su` / a root checker app should report root as available (SELinux hiding does not disable root).
 
 ## Build
@@ -69,21 +70,22 @@ After flashing and booting:
 Push this repo to GitHub, then run **Actions → “Build Kernel (Nothing 3a Pro / asteroids)” → Run workflow**.
 Inputs: `lto` (thin/none), `ksu_repo` (default pershoot KernelSU-Next), `ksu_branch`
 (default `ca03c0f9`, a commit/tag/branch ref), `make_release`. Output: an AnyKernel3 zip artifact
-(and optionally a Release).
+(and optionally a Release created by a separate least-privilege `release` job).
 
 The pipeline ([`.github/workflows/build.yml`](.github/workflows/build.yml)):
 
-1. Clones the kernel (`sm7635/c/mr`) and the pinned AOSP clang.
+1. Clones the kernel (`sm7635/c/mr`) and checks the version against `EXPECTED_KERNEL_VER` (`6.1.172`), plus the pinned AOSP clang.
 2. Clones KernelSU at the requested `ksu_repo` / `ksu_branch` ref and wires it into
    `drivers/kernelsu` directly (the upstream `kernel/setup.sh` is avoided: it hardcodes its
    own repo and hides a failed checkout).
-3. Applies SUSFS: copies kernel-side files, applies `50_add_susfs_in_gki-android14-6.1.patch`
+3. Applies SUSFS (verifying `HEAD == SUSFS_COMMIT`): copies kernel-side files, applies `50_add_susfs_in_gki-android14-6.1.patch`
    (with `scripts/fix_susfs_namespace.py` for the `trace/hooks/blk.h` hunk; it only clears
    `namespace.c.rej` when that known hunk is the sole reject), applies the KernelSU-side
    enable patch automatically when the KernelSU tree has no built-in `CONFIG_KSU_SUSFS`
    (vanilla tiann/forks), drops the GKI protected-exports lists, and fails loudly on any
-   remaining `.rej`. Then applies the execmem deny override to `selinux_hide`
-   (`scripts/patch_ksu_execmem_deny.py`, PR #1795 approach).
+   remaining `.rej`. Then applies the execmem deny override to `susfs_sel_write_access()` in
+   `security/selinux/selinuxfs.c` (falling back to `selinux_hide.c` if SUSFS is absent) via
+   `scripts/patch_ksu_execmem_deny.py`.
 4. Integrates Baseband-guard at pinned commit `48d9fdea` (symlink + `security/Makefile` +
    `security/Kconfig` wiring; upstream `setup.sh` double-clones, is not idempotent and
    aborts on Ubuntu's `mawk`). `CONFIG_LSM` must contain `baseband_guard`; the step appends
@@ -93,7 +95,7 @@ The pipeline ([`.github/workflows/build.yml`](.github/workflows/build.yml)):
 6. Builds the GKI `Image` (`make … LLVM=1 Image`, LTO none by default, stock `LOCALVERSION`
    suffix so stock vendor modules accept the vermagic).
 7. Packs [`anykernel3/anykernel.sh`](anykernel3/anykernel.sh) + `Image` into a flashable zip
-   using pinned AnyKernel3 commit `41f04bdb` and the arm64 Magisk `v31.1` tools.
+   using pinned AnyKernel3 commit `41f04bdb` and the SHA256-verified arm64 Magisk `v31.1` tools.
 
 > **Why plain `make` and not `bazel`?** The repo's `BUILD.bazel` loads `//build/kernel/kleaf`,
 > which is **not** in this repo — Qualcomm's bazel/kleaf build needs the full `kernel_platform`
@@ -107,8 +109,11 @@ The pipeline ([`.github/workflows/build.yml`](.github/workflows/build.yml)):
 EROFS image with a patched `etc/selinux/precompiled_sepolicy` (denies `system_server`
 `execmem`). Ubuntu 24.04's `erofs-utils` 1.7.1 cannot extract xattrs, which would strip
 every SELinux label from `/odm`; the workflow therefore builds pinned `erofs-utils`
-v1.8.10 from source, extracts with `--xattrs --preserve`, and verifies contents, ownership,
-modes and xattrs across the extract → `mkfs.erofs` round trip.
+v1.8.10 from source, extracts with `--xattrs --preserve`, preserves the original UUID and
+mtimes, checks `precompiled_sepolicy` is a regular file whose `security.selinux` label is
+unchanged, and verifies contents, ownership, modes, xattrs (including root `.`), and
+explicit presence of non-empty `security.selinux` labels across the extract → `mkfs.erofs`
+round trip.
 
 ## Flashing
 
