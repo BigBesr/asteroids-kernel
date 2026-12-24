@@ -104,6 +104,7 @@ The pipeline ([`.github/workflows/build.yml`](.github/workflows/build.yml)):
 > the stock `vendor_dlkm`/modules (they load because we build from Nothing's exact 6.1.172 source).
 
 ## ODM policy rebuild
+**Make sure to backup your device first if you want to use this yourself.**
 
 [`.github/workflows/odm-rebuild.yml`](.github/workflows/odm-rebuild.yml) rebuilds the `/odm`
 EROFS image with a patched `etc/selinux/precompiled_sepolicy` (denies `system_server`
