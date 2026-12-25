@@ -158,6 +158,8 @@ the fork fixes exactly that.
 - [AnyKernel3](https://github.com/osm0sis/AnyKernel3) — osm0sis
 - [android_kernel_msm-6.1_nothing_sm7635](https://github.com/NothingOSS/android_kernel_msm-6.1_nothing_sm7635) — Nothing (GPL source)
 - Structure/stack inspired by [Origin-Kernel](https://github.com/samakshkambxj/Origin-Kernel) — samakshkambxj
+- [asteroids-kernel](https://github.com/poke-anis/asteroids-kernel) — poke-anis (original repo)
+
 
 ## License
 
